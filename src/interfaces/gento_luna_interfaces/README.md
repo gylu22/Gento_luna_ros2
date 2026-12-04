@@ -1,0 +1,22 @@
+# gento_luna_interfaces
+
+This package contains only the project-specific ROS 2 interfaces used by the
+Gento Luna planning boundary. It has no dependency on planning, simulation, or
+driver packages.
+
+## Interfaces
+
+- `ToolPoseGoal.msg`: a target pose and tolerances for one configured Finger TCP.
+- `PlanWholeBody.action`: requests a joint-space or Finger-TCP plan and returns a
+  `trajectory_msgs/JointTrajectory`; it does not execute the trajectory.
+
+The action uses standard `sensor_msgs`, `geometry_msgs`, `trajectory_msgs`, and
+`builtin_interfaces` types wherever they are sufficient.
+
+## Conda build boundary
+
+ROS 2 Humble's interface generator requires the EmPy 3.x API shipped with the
+system Python. The workspace-level `colcon.meta` therefore selects
+`/usr/bin/python3` only while building this interface package. Python nodes keep
+their `#!/usr/bin/env python3` entry points and run with the active `pt210`
+interpreter after the workspace is sourced.

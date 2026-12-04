@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Environment-aware entry point for CuRobo configuration checks."""
+
+from gento_luna_curobo.smoke_test import main
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

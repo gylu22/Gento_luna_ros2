@@ -1,0 +1,11 @@
+/**:
+  ros__parameters:
+    control_rate_hz: 100.0
+    joint_state_timeout_sec: 0.5
+    start_position_tolerance_rad: 0.05
+    default_path_tolerance_rad: 0.15
+    default_goal_tolerance_rad: 0.03
+    default_goal_time_tolerance_sec: 1.0
+    simulation_clock_stall_timeout_sec: 5.0
+    command_latch_duration_sec: 0.10
+    publish_velocity_commands: false

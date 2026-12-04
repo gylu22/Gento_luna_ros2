@@ -1,0 +1,14 @@
+/**:
+  ros__parameters:
+    state_timeout_sec: 0.5
+    default_max_attempts: 5
+    maximum_max_attempts: 20
+    position_tolerance_m: 0.005
+    orientation_tolerance_rad: 0.05
+    interpolation_dt_sec: 0.025
+    num_ik_seeds: 32
+    num_trajopt_seeds: 4
+    random_seed: 123
+    use_cuda_graph: true
+    warmup: true
+    warmup_iterations: 5

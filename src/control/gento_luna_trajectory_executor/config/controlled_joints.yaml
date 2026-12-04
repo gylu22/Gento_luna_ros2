@@ -1,0 +1,23 @@
+controlled_joints:
+  - Gento_Luna_Leg_J1_Joint
+  - Gento_Luna_Leg_J2_Joint
+  - Gento_Luna_Leg_J3_Joint
+  - Gento_Luna_Leg_J4_Joint
+  - Gento_Luna_Leg_J5_Joint
+  - Gento_Luna_Leg_J6_Joint
+  - Joint1_L
+  - Joint2_L
+  - Joint3_L
+  - Joint4_L
+  - Joint5_L
+  - Joint6_L
+  - Joint7_L
+  - Joint1_R
+  - Joint2_R
+  - Joint3_R
+  - Joint4_R
+  - Joint5_R
+  - Joint6_R
+  - Joint7_R
+  - Head_J1_joint
+  - Head_J2_Joint

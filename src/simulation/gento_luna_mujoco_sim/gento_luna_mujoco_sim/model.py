@@ -1,0 +1,84 @@
+"""MuJoCo model bindings independent of ROS communication."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class JointBinding:
+    """Indices needed to read one scalar MuJoCo joint."""
+
+    name: str
+    joint_id: int
+    qpos_address: int
+    dof_address: int
+    actuator_id: int | None
+
+
+def resolve_joint_bindings(mujoco: Any, model: Any) -> tuple[JointBinding, ...]:
+    """Resolve every named hinge/slide joint and its optional actuator."""
+    actuators: dict[int, int] = {}
+    for actuator_id in range(int(model.nu)):
+        joint_id = int(model.actuator_trnid[actuator_id, 0])
+        if joint_id < 0:
+            continue
+        if joint_id in actuators:
+            raise RuntimeError(f"MuJoCo joint {joint_id} has multiple actuators")
+        actuators[joint_id] = actuator_id
+
+    scalar_types = {
+        int(mujoco.mjtJoint.mjJNT_HINGE),
+        int(mujoco.mjtJoint.mjJNT_SLIDE),
+    }
+    result: list[JointBinding] = []
+    for joint_id in range(int(model.njnt)):
+        if int(model.jnt_type[joint_id]) not in scalar_types:
+            continue
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, joint_id)
+        if not name:
+            raise RuntimeError(f"MuJoCo scalar joint {joint_id} is unnamed")
+        result.append(
+            JointBinding(
+                name=str(name),
+                joint_id=joint_id,
+                qpos_address=int(model.jnt_qposadr[joint_id]),
+                dof_address=int(model.jnt_dofadr[joint_id]),
+                actuator_id=actuators.get(joint_id),
+            )
+        )
+    if not result:
+        raise RuntimeError("MuJoCo model contains no named scalar joints")
+    return tuple(result)
+
+
+def set_position_targets(
+    model: Any,
+    data: Any,
+    bindings_by_name: dict[str, JointBinding],
+    names: list[str],
+    positions: list[float],
+) -> list[str]:
+    """Set finite, range-clamped position targets and return unknown names."""
+    if len(names) != len(positions):
+        raise ValueError("joint command name and position lengths differ")
+    if len(set(names)) != len(names):
+        raise ValueError("joint command contains duplicate names")
+    unknown: list[str] = []
+    for name, raw_position in zip(names, positions):
+        binding = bindings_by_name.get(name)
+        if binding is None or binding.actuator_id is None:
+            unknown.append(name)
+            continue
+        position = float(raw_position)
+        if not np.isfinite(position):
+            raise ValueError(f"joint command for {name!r} is not finite")
+        actuator_id = binding.actuator_id
+        if bool(model.actuator_ctrllimited[actuator_id]):
+            lower, upper = model.actuator_ctrlrange[actuator_id]
+            position = float(np.clip(position, lower, upper))
+        data.ctrl[actuator_id] = position
+    return unknown

@@ -1,0 +1,36 @@
+cuboid:
+  - name: bin_Bottom
+    body_type: static
+    dims: [1.15, 1.17, 0.7]
+    pose: [1, 0, 0.35, 1, 0, 0, 0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_left
+    body_type: static
+    dims: [1.15, 0.02, 0.45]
+    pose: [1, 0.575, 0.925, 0.809320703, 0, 0, 0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_right
+    body_type: static
+    dims: [1.14999998, 0.0199999996, 0.449999988]
+    pose: [1, -0.575, 0.925, 0.809320697, 0, 0, 0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_front_left
+    body_type: static
+    dims: [0.0199999996, 0.230000004, 0.449999988]
+    pose: [0.435, 0.46, 0.925, 0.651920239, 0, 0, 0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_front_right
+    body_type: static
+    dims: [0.0199999996, 0.230000004, 0.449999988]
+    pose: [0.435, -0.46, 0.925, 0.651920239, 0, 0, 0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_back_left
+    body_type: static
+    dims: [0.0199999996, 0.230000004, 0.449999988]
+    pose: [1.565, 0.46, 0.925, 0.651920239, 0, 0, 0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_back_right
+    body_type: static
+    dims: [0.0199999996, 0.230000004, 0.449999988]
+    pose: [1.565, -0.46, 0.925, 0.651920239, 0, 0, 0]
+    friction: [0.9, 0.02, 0.002]

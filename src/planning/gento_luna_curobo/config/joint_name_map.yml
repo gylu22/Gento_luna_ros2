@@ -1,0 +1,4 @@
+# The CuRobo configuration now uses the canonical joint names from
+# gento_luna_description. Keep this boundary explicit for future hardware
+# drivers that may require a non-identity name mapping.
+curobo_to_ros: {}

@@ -1,0 +1,54 @@
+# Plan a collision-checked trajectory without executing it.
+uint8 GOAL_TYPE_TOOL_POSE=0
+uint8 GOAL_TYPE_JOINT_STATE=1
+uint8 goal_type
+
+# Snapshot the latest complete joint_states message, or use start_state.
+bool use_current_state
+sensor_msgs/JointState start_state
+
+# Tool-pose requests must account for both configured Finger TCPs. A TCP is
+# either present in tool_goals or in hold_links, never both. A held TCP keeps
+# its pose from the start state.
+gento_luna_interfaces/ToolPoseGoal[] tool_goals
+string[] hold_links
+
+# Joint-space goals contain every active planning joint. Extra joints are
+# allowed and ignored; velocity and effort are ignored.
+sensor_msgs/JointState goal_joint_state
+
+# max_attempts=0 selects the server default. allowed_planning_time is retained
+# for API stability; the current CuRobo v2 API has no wall-time argument.
+builtin_interfaces/Duration allowed_planning_time
+uint32 max_attempts
+string request_id
+string phase_name
+---
+uint16 SUCCESS=0
+uint16 INVALID_REQUEST=1
+uint16 START_STATE_UNAVAILABLE=2
+uint16 START_STATE_STALE=3
+uint16 START_STATE_INCOMPLETE=4
+uint16 PLANNING_FAILED=7
+uint16 TRAJECTORY_INVALID=8
+uint16 CANCELLED=9
+uint16 BUSY=10
+uint16 INTERNAL_ERROR=255
+
+bool success
+uint16 error_code
+string message
+trajectory_msgs/JointTrajectory trajectory
+builtin_interfaces/Duration planning_time
+uint32 attempts
+---
+uint8 STAGE_QUEUED=0
+uint8 STAGE_VALIDATING_REQUEST=1
+uint8 STAGE_PLANNING=2
+uint8 STAGE_VALIDATING_TRAJECTORY=3
+uint8 STAGE_COMPLETE=4
+
+uint8 stage
+string stage_message
+float32 progress
+uint32 current_attempt

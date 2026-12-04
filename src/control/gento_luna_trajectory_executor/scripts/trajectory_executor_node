@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Executable wrapper for the trajectory executor node."""
+
+from gento_luna_trajectory_executor.executor_node import main
+
+
+if __name__ == "__main__":
+    main()
