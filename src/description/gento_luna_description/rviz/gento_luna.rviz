@@ -1,0 +1,574 @@
+Panels:
+  - Class: rviz_common/Displays
+    Help Height: 70
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /TF1
+        - /TF1/Frames1
+      Splitter Ratio: 0.5
+    Tree Height: 505
+  - Class: rviz_common/Views
+    Expanded:
+      - /Current View1
+    Name: Views
+    Splitter Ratio: 0.5
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Alpha: 0.5
+      Cell Size: 1
+      Class: rviz_default_plugins/Grid
+      Color: 160; 160; 164
+      Enabled: true
+      Line Style:
+        Line Width: 0.029999999329447746
+        Value: Lines
+      Name: Grid
+      Normal Cell Count: 0
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0
+      Plane: XY
+      Plane Cell Count: 10
+      Reference Frame: <Fixed Frame>
+      Value: true
+    - Alpha: 1
+      Class: rviz_default_plugins/RobotModel
+      Collision Enabled: false
+      Description File: ""
+      Description Source: Topic
+      Description Topic:
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /robot_description
+      Enabled: true
+      Links:
+        All Links Enabled: true
+        Arm_L10_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_L11_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_L8_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_L9_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_L_Finger_TCP:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        Arm_L_Wrist_Carema_Left_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        Arm_L_Wrist_Carema_Right_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        Arm_R10_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_R11_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_R8_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_R9_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Arm_R_Finger_TCP:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        Arm_R_Wrist_Carema_Left_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        Arm_R_Wrist_Carema_Right_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        C1_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        C2_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        C3_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        C4_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        C5_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        C6_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        C7_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        C8_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Expand Joint Details: false
+        Expand Link Details: false
+        Expand Tree: false
+        Gento_Luna_Leg_J1_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Gento_Luna_Leg_J2_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Gento_Luna_Leg_J3_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Gento_Luna_Leg_J4_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Gento_Luna_Leg_J5_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Gento_Luna_Leg_J6_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Head_Depth_Carema_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Head_J1_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Head_J2_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Head_Right_Eye_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        IMU_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link Tree Style: Links in Alphabetic Order
+        Link1_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link1_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link2_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link2_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link3_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link3_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link4_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link4_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link5_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link5_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link6_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link6_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link7_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Link7_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        TCP_Link_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        TCP_Link_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        Waist_Depth_Carema_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        XJ_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        YLD_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        ZLD_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        arm_L:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        arm_R:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        base_Link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        front_left_wheel_Link_1:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        front_left_wheel_Link_2:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        front_right_wheel_Link_1:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        front_right_wheel_Link_2:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        left_eye:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        rear_left_wheel_Link_1:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        rear_left_wheel_Link_2:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        rear_right_wheel_Link_1:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        rear_right_wheel_Link_2:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+      Mass Properties:
+        Inertia: false
+        Mass: false
+      Name: RobotModel
+      TF Prefix: ""
+      Update Interval: 0
+      Value: true
+      Visual Enabled: true
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Frame Timeout: 15
+      Frames:
+        All Enabled: false
+        Arm_L10_Link:
+          Value: false
+        Arm_L11_Link:
+          Value: false
+        Arm_L8_Link:
+          Value: false
+        Arm_L9_Link:
+          Value: false
+        Arm_L_Finger_TCP:
+          Value: false
+        Arm_L_Wrist_Carema_Left_Link:
+          Value: false
+        Arm_L_Wrist_Carema_Right_Link:
+          Value: false
+        Arm_R10_Link:
+          Value: false
+        Arm_R11_Link:
+          Value: false
+        Arm_R8_Link:
+          Value: false
+        Arm_R9_Link:
+          Value: false
+        Arm_R_Finger_TCP:
+          Value: false
+        Arm_R_Wrist_Carema_Left_Link:
+          Value: false
+        Arm_R_Wrist_Carema_Right_Link:
+          Value: false
+        C1_Link:
+          Value: false
+        C2_Link:
+          Value: false
+        C3_Link:
+          Value: false
+        C4_Link:
+          Value: false
+        C5_Link:
+          Value: false
+        C6_Link:
+          Value: false
+        C7_Link:
+          Value: false
+        C8_Link:
+          Value: false
+        Gento_Luna_Leg_J1_Link:
+          Value: false
+        Gento_Luna_Leg_J2_Link:
+          Value: false
+        Gento_Luna_Leg_J3_Link:
+          Value: false
+        Gento_Luna_Leg_J4_Link:
+          Value: false
+        Gento_Luna_Leg_J5_Link:
+          Value: false
+        Gento_Luna_Leg_J6_Link:
+          Value: false
+        Head_Depth_Carema_Link:
+          Value: false
+        Head_J1_Link:
+          Value: false
+        Head_J2_Link:
+          Value: false
+        Head_Right_Eye_Link:
+          Value: false
+        IMU_Link:
+          Value: false
+        Link1_L:
+          Value: false
+        Link1_R:
+          Value: false
+        Link2_L:
+          Value: false
+        Link2_R:
+          Value: false
+        Link3_L:
+          Value: false
+        Link3_R:
+          Value: false
+        Link4_L:
+          Value: false
+        Link4_R:
+          Value: false
+        Link5_L:
+          Value: false
+        Link5_R:
+          Value: false
+        Link6_L:
+          Value: false
+        Link6_R:
+          Value: false
+        Link7_L:
+          Value: false
+        Link7_R:
+          Value: false
+        TCP_Link_L:
+          Value: false
+        TCP_Link_R:
+          Value: false
+        Waist_Depth_Carema_Link:
+          Value: false
+        XJ_Link:
+          Value: false
+        YLD_Link:
+          Value: false
+        ZLD_Link:
+          Value: false
+        arm_L:
+          Value: false
+        arm_R:
+          Value: false
+        base_Link:
+          Value: false
+        front_left_wheel_Link_1:
+          Value: false
+        front_left_wheel_Link_2:
+          Value: false
+        front_right_wheel_Link_1:
+          Value: false
+        front_right_wheel_Link_2:
+          Value: false
+        left_eye:
+          Value: false
+        rear_left_wheel_Link_1:
+          Value: false
+        rear_left_wheel_Link_2:
+          Value: false
+        rear_right_wheel_Link_1:
+          Value: false
+        rear_right_wheel_Link_2:
+          Value: false
+      Marker Scale: 1
+      Name: TF
+      Show Arrows: true
+      Show Axes: true
+      Show Names: false
+      Tree: {}
+      Update Interval: 0
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: base_Link
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 4
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.05999999865889549
+        Stereo Focal Distance: 1
+        Swap Stereo Eyes: false
+        Value: false
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0.800000011920929
+      Focal Shape Fixed Size: true
+      Focal Shape Size: 0.05000000074505806
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.009999999776482582
+      Pitch: -0.5399999022483826
+      Target Frame: base_Link
+      Value: Orbit (rviz)
+      Yaw: 0.6000000834465027
+    Saved: ~
+Window Geometry:
+  Displays:
+    collapsed: false
+  Height: 1201
+  Hide Left Dock: false
+  Hide Right Dock: false
+  QMainWindow State: 000000ff00000000fd0000000100000000000001cb00000457fc0200000002fb000000100044006900730070006c006100790073010000003d0000027c000000c900fffffffb0000000a0056006900650077007301000002bf000001d5000000a400ffffff000004a70000045700000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  Views:
+    collapsed: false
+  Width: 1656
+  X: 50
+  Y: 77
