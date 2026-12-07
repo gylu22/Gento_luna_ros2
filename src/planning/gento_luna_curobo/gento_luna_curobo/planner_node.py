@@ -10,7 +10,11 @@ from typing import Any, Sequence
 
 from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Duration
-from gento_luna_interfaces.action import PlanWholeBody
+from gento_luna_interfaces.action import (
+    PlanCartesianPath,
+    PlanGraspMotion,
+    PlanWholeBody,
+)
 from gento_luna_interfaces.msg import SceneObjectStateArray
 from gento_luna_interfaces.srv import UpdateObjectAttachment
 import rclpy
@@ -31,7 +35,7 @@ from .planner_diagnostics import (
     quaternion_error_rad,
     trajectory_metrics,
 )
-from .posture_aware_ik import PostureAwareOptions
+from .posture_aware_ik import PostureAwareOptions, joint_groups_for_active_tool
 
 
 class RequestError(ValueError):
@@ -94,6 +98,15 @@ class CuroboPlannerNode(Node):
         self.declare_parameter("use_cuda_graph", True)
         self.declare_parameter("warmup", True)
         self.declare_parameter("warmup_iterations", 5)
+        self.declare_parameter("maximum_cartesian_waypoints", 72)
+        self.declare_parameter("cartesian_outer_iterations", 4)
+        self.declare_parameter("maximum_grasp_candidates", 16)
+        self.declare_parameter(
+            "left_grasp_contact_links", ["Arm_L10_Link", "Arm_L11_Link"]
+        )
+        self.declare_parameter(
+            "right_grasp_contact_links", ["Arm_R10_Link", "Arm_R11_Link"]
+        )
 
         self._validate_parameters()
 
@@ -160,6 +173,9 @@ class CuroboPlannerNode(Node):
             orientation_tolerance=self._orientation_tolerance,
             interpolation_dt=float(self.get_parameter("interpolation_dt_sec").value),
             use_cuda_graph=bool(self.get_parameter("use_cuda_graph").value),
+            max_goalset=int(
+                self.get_parameter("maximum_grasp_candidates").value
+            ),
         )
         self.get_logger().info("creating persistent CuRobo v2 MotionPlanner")
         self._backend = CuroboBackend(robot_config, world_config, options)
@@ -174,6 +190,27 @@ class CuroboPlannerNode(Node):
         self._name_map = load_joint_name_map(name_map_path, self._backend.contract)
         self._ros_joint_names = self._name_map.to_ros(self._backend.joint_names)
         self._base_link = self._backend.contract.base_link
+        self._grasp_contact_links = {
+            "Arm_L_Finger_TCP": tuple(
+                self.get_parameter("left_grasp_contact_links").value
+            ),
+            "Arm_R_Finger_TCP": tuple(
+                self.get_parameter("right_grasp_contact_links").value
+            ),
+        }
+        collision_links = set(
+            self._backend.contract.robot_data["kinematics"][
+                "collision_link_names"
+            ]
+        )
+        for tool_frame, links in self._grasp_contact_links.items():
+            unknown = set(links) - collision_links
+            if not links or unknown:
+                self._backend.close()
+                raise ValueError(
+                    f"invalid grasp contact links for {tool_frame}: "
+                    f"links={list(links)}, unknown={sorted(unknown)}"
+                )
         if bool(self.get_parameter("warmup").value):
             iterations = int(self.get_parameter("warmup_iterations").value)
             self.get_logger().info(f"warming up CuRobo ({iterations} iterations)")
@@ -217,6 +254,24 @@ class CuroboPlannerNode(Node):
             "plan_whole_body",
             execute_callback=self._execute,
             goal_callback=self._goal_callback,
+            cancel_callback=self._cancel_callback,
+            callback_group=callback_group,
+        )
+        self._cartesian_action_server = ActionServer(
+            self,
+            PlanCartesianPath,
+            "plan_cartesian_path",
+            execute_callback=self._execute_cartesian,
+            goal_callback=self._cartesian_goal_callback,
+            cancel_callback=self._cancel_callback,
+            callback_group=callback_group,
+        )
+        self._grasp_action_server = ActionServer(
+            self,
+            PlanGraspMotion,
+            "plan_grasp_motion",
+            execute_callback=self._execute_grasp,
+            goal_callback=self._grasp_goal_callback,
             cancel_callback=self._cancel_callback,
             callback_group=callback_group,
         )
@@ -273,11 +328,56 @@ class CuroboPlannerNode(Node):
             raise ValueError("parameter 'random_seed' must be non-negative")
         if int(self.get_parameter("warmup_iterations").value) <= 0:
             raise ValueError("parameter 'warmup_iterations' must be positive")
+        if int(self.get_parameter("maximum_cartesian_waypoints").value) <= 0:
+            raise ValueError(
+                "parameter 'maximum_cartesian_waypoints' must be positive"
+            )
+        if int(self.get_parameter("maximum_cartesian_waypoints").value) > 72:
+            raise ValueError(
+                "the configured 16-knot planner supports at most 72 waypoints"
+            )
+        if int(self.get_parameter("cartesian_outer_iterations").value) <= 0:
+            raise ValueError(
+                "parameter 'cartesian_outer_iterations' must be positive"
+            )
+        maximum_grasps = int(
+            self.get_parameter("maximum_grasp_candidates").value
+        )
+        if maximum_grasps <= 0 or maximum_grasps > 16:
+            raise ValueError(
+                "parameter 'maximum_grasp_candidates' must be in [1, 16]"
+            )
 
     def _goal_callback(self, request: PlanWholeBody.Goal) -> GoalResponse:
         if request.goal_type not in (
             PlanWholeBody.Goal.GOAL_TYPE_TOOL_POSE,
             PlanWholeBody.Goal.GOAL_TYPE_JOINT_STATE,
+        ):
+            return GoalResponse.REJECT
+        return GoalResponse.ACCEPT
+
+    def _cartesian_goal_callback(
+        self, request: PlanCartesianPath.Goal
+    ) -> GoalResponse:
+        if request.tool_frame not in self._backend.tool_frames:
+            return GoalResponse.REJECT
+        maximum = int(self.get_parameter("maximum_cartesian_waypoints").value)
+        if not request.waypoints or len(request.waypoints) > maximum:
+            return GoalResponse.REJECT
+        return GoalResponse.ACCEPT
+
+    def _grasp_goal_callback(
+        self, request: PlanGraspMotion.Goal
+    ) -> GoalResponse:
+        if request.tool_frame not in self._backend.tool_frames:
+            return GoalResponse.REJECT
+        maximum = int(self.get_parameter("maximum_grasp_candidates").value)
+        if not request.grasp_candidates or len(request.grasp_candidates) > maximum:
+            return GoalResponse.REJECT
+        if request.approach_axis not in (
+            PlanGraspMotion.Goal.AXIS_X,
+            PlanGraspMotion.Goal.AXIS_Y,
+            PlanGraspMotion.Goal.AXIS_Z,
         ):
             return GoalResponse.REJECT
         return GoalResponse.ACCEPT
@@ -509,10 +609,171 @@ class CuroboPlannerNode(Node):
         feedback.current_attempt = current_attempt
         return feedback
 
+    @staticmethod
+    def _cartesian_feedback(
+        stage: int, message: str, progress: float, current_attempt: int = 0
+    ):
+        feedback = PlanCartesianPath.Feedback()
+        feedback.stage = stage
+        feedback.stage_message = message
+        feedback.progress = progress
+        feedback.current_attempt = current_attempt
+        return feedback
+
+    @staticmethod
+    def _grasp_feedback(
+        stage: int, message: str, progress: float, current_attempt: int = 0
+    ):
+        feedback = PlanGraspMotion.Feedback()
+        feedback.stage = stage
+        feedback.stage_message = message
+        feedback.progress = progress
+        feedback.current_attempt = current_attempt
+        return feedback
+
     def _attempts(self, requested: int) -> int:
         default = int(self.get_parameter("default_max_attempts").value)
         maximum = int(self.get_parameter("maximum_max_attempts").value)
         return min(maximum, default if requested == 0 else int(requested))
+
+    def _cartesian_tolerance(
+        self, value: float, minimum: float, label: str
+    ) -> float:
+        tolerance = float(value)
+        if not math.isfinite(tolerance) or tolerance < minimum:
+            raise RequestError(
+                PlanCartesianPath.Result.INVALID_REQUEST,
+                f"{label} must be finite and at least {minimum}",
+            )
+        return tolerance
+
+    def _cartesian_request(
+        self, request: PlanCartesianPath.Goal, start: Sequence[float]
+    ) -> tuple[list[list[float]], tuple[float, float], tuple[float, float], bool]:
+        if request.tool_frame not in self._backend.tool_frames:
+            raise RequestError(
+                PlanCartesianPath.Result.INVALID_REQUEST,
+                f"tool_frame must be one of {self._backend.tool_frames}",
+            )
+        maximum = int(self.get_parameter("maximum_cartesian_waypoints").value)
+        if not request.waypoints or len(request.waypoints) > maximum:
+            raise RequestError(
+                PlanCartesianPath.Result.INVALID_REQUEST,
+                f"waypoints must contain between 1 and {maximum} poses",
+            )
+        path_tolerance = (
+            self._cartesian_tolerance(
+                request.path_position_tolerance,
+                self._position_tolerance,
+                "path_position_tolerance",
+            ),
+            self._cartesian_tolerance(
+                request.path_orientation_tolerance,
+                self._orientation_tolerance,
+                "path_orientation_tolerance",
+            ),
+        )
+        final_tolerance = (
+            self._cartesian_tolerance(
+                request.final_position_tolerance,
+                self._position_tolerance,
+                "final_position_tolerance",
+            ),
+            self._cartesian_tolerance(
+                request.final_orientation_tolerance,
+                self._orientation_tolerance,
+                "final_orientation_tolerance",
+            ),
+        )
+        waypoints: list[list[float]] = []
+        for index, stamped in enumerate(request.waypoints):
+            if stamped.header.frame_id != self._base_link:
+                raise RequestError(
+                    PlanCartesianPath.Result.INVALID_REQUEST,
+                    f"waypoint {index} frame must be {self._base_link!r}",
+                )
+            try:
+                waypoints.append(self._pose_values(stamped.pose))
+            except ValueError as exc:
+                raise RequestError(
+                    PlanCartesianPath.Result.INVALID_REQUEST,
+                    f"waypoint {index}: {exc}",
+                ) from exc
+
+        previous = self._backend.compute_tool_poses(start)[request.tool_frame]
+        motion_required = False
+        for waypoint in waypoints:
+            error = pose_error(waypoint, previous)
+            motion_required = motion_required or (
+                error.position_m > path_tolerance[0]
+                or (
+                    bool(request.track_orientation)
+                    and error.orientation_rad > path_tolerance[1]
+                )
+            )
+            previous = waypoint
+        return waypoints, path_tolerance, final_tolerance, motion_required
+
+    def _grasp_request(
+        self, request: PlanGraspMotion.Goal
+    ) -> tuple[list[list[float]], str, tuple[float, float]]:
+        if request.tool_frame not in self._backend.tool_frames:
+            raise RequestError(
+                PlanGraspMotion.Result.INVALID_REQUEST,
+                f"tool_frame must be one of {self._backend.tool_frames}",
+            )
+        maximum = int(self.get_parameter("maximum_grasp_candidates").value)
+        if (
+            not request.grasp_candidates
+            or len(request.grasp_candidates) > maximum
+        ):
+            raise RequestError(
+                PlanGraspMotion.Result.INVALID_REQUEST,
+                f"grasp_candidates must contain between 1 and {maximum} poses",
+            )
+        axes = {
+            PlanGraspMotion.Goal.AXIS_X: "x",
+            PlanGraspMotion.Goal.AXIS_Y: "y",
+            PlanGraspMotion.Goal.AXIS_Z: "z",
+        }
+        if request.approach_axis not in axes:
+            raise RequestError(
+                PlanGraspMotion.Result.INVALID_REQUEST,
+                f"unsupported approach_axis {request.approach_axis}",
+            )
+        offset = float(request.approach_offset_m)
+        if not math.isfinite(offset) or abs(offset) < 1.0e-6:
+            raise RequestError(
+                PlanGraspMotion.Result.INVALID_REQUEST,
+                "approach_offset_m must be finite and non-zero",
+            )
+        path_tolerance = (
+            self._cartesian_tolerance(
+                request.path_position_tolerance,
+                self._position_tolerance,
+                "path_position_tolerance",
+            ),
+            self._cartesian_tolerance(
+                request.path_orientation_tolerance,
+                self._orientation_tolerance,
+                "path_orientation_tolerance",
+            ),
+        )
+        candidates: list[list[float]] = []
+        for index, stamped in enumerate(request.grasp_candidates):
+            if stamped.header.frame_id != self._base_link:
+                raise RequestError(
+                    PlanGraspMotion.Result.INVALID_REQUEST,
+                    f"grasp candidate {index} frame must be {self._base_link!r}",
+                )
+            try:
+                candidates.append(self._pose_values(stamped.pose))
+            except ValueError as exc:
+                raise RequestError(
+                    PlanGraspMotion.Result.INVALID_REQUEST,
+                    f"grasp candidate {index}: {exc}",
+                ) from exc
+        return candidates, axes[int(request.approach_axis)], path_tolerance
 
     def _validate_tolerance(self, goal: Any) -> None:
         position = float(goal.position_tolerance)
@@ -652,8 +913,7 @@ class CuroboPlannerNode(Node):
                 return True
         return False
 
-    def _trajectory_message(self, result: Any) -> JointTrajectory:
-        trajectory = self._backend.interpolated_plan(result)
+    def _trajectory_from_curobo(self, trajectory: Any) -> JointTrajectory:
         names = list(trajectory.joint_names or self._backend.joint_names)
         missing = [name for name in self._backend.joint_names if name not in names]
         if missing:
@@ -704,6 +964,11 @@ class CuroboPlannerNode(Node):
             point.time_from_start = duration_from_seconds(index * dt)
             message.points.append(point)
         return message
+
+    def _trajectory_message(self, result: Any) -> JointTrajectory:
+        return self._trajectory_from_curobo(
+            self._backend.interpolated_plan(result)
+        )
 
     @staticmethod
     def _quaternion_error_rad(
@@ -886,6 +1151,343 @@ class CuroboPlannerNode(Node):
             goal_handle.abort()
         return result
 
+    def _cartesian_failure(self, goal_handle: Any, code: int, message: str):
+        result = PlanCartesianPath.Result()
+        result.error_code = code
+        result.message = message
+        result.attempts = self._backend.last_planning_attempts
+        if code == PlanCartesianPath.Result.CANCELLED:
+            goal_handle.canceled()
+        else:
+            goal_handle.abort()
+        return result
+
+    def _grasp_failure(self, goal_handle: Any, code: int, message: str):
+        result = PlanGraspMotion.Result()
+        result.error_code = code
+        result.message = message
+        result.attempts = self._backend.last_planning_attempts
+        if code == PlanGraspMotion.Result.CANCELLED:
+            goal_handle.canceled()
+        else:
+            goal_handle.abort()
+        return result
+
+    def _execute_grasp(self, goal_handle: Any):
+        if not self._planning_lock.acquire(blocking=False):
+            return self._grasp_failure(
+                goal_handle,
+                PlanGraspMotion.Result.BUSY,
+                "another planning request is active",
+            )
+        started = time.monotonic()
+        try:
+            request = goal_handle.request
+            self.get_logger().info(
+                f"grasp planning request: request_id={request.request_id!r}, "
+                f"tool_frame={request.tool_frame!r}, "
+                f"candidates={len(request.grasp_candidates)}, "
+                f"use_current_state={request.use_current_state}"
+            )
+            goal_handle.publish_feedback(
+                self._grasp_feedback(
+                    PlanGraspMotion.Feedback.STAGE_VALIDATING_REQUEST,
+                    "validating grasp request",
+                    0.1,
+                )
+            )
+            start = self._start_positions(request)
+            candidates, approach_axis, path_tolerance = self._grasp_request(
+                request
+            )
+            if goal_handle.is_cancel_requested:
+                return self._grasp_failure(
+                    goal_handle,
+                    PlanGraspMotion.Result.CANCELLED,
+                    "request cancelled",
+                )
+            goal_handle.publish_feedback(
+                self._grasp_feedback(
+                    PlanGraspMotion.Feedback.STAGE_SELECTING_GRASP,
+                    "selecting grasp and planning approach plus insertion",
+                    0.3,
+                )
+            )
+            planner_result = self._backend.plan_grasp(
+                start,
+                request.tool_frame,
+                candidates,
+                approach_axis=approach_axis,
+                approach_offset_m=float(request.approach_offset_m),
+                approach_in_tool_frame=bool(request.approach_in_tool_frame),
+                path_tolerance=path_tolerance,
+                disable_collision_links=self._grasp_contact_links[
+                    request.tool_frame
+                ],
+            )
+            if goal_handle.is_cancel_requested:
+                return self._grasp_failure(
+                    goal_handle,
+                    PlanGraspMotion.Result.CANCELLED,
+                    "request cancelled",
+                )
+            if not self._backend.succeeded(planner_result):
+                status = getattr(planner_result, "status", None)
+                message = "CuRobo did not find a valid grasp motion"
+                if status:
+                    message = f"{message}: {status}"
+                return self._grasp_failure(
+                    goal_handle,
+                    PlanGraspMotion.Result.PLANNING_FAILED,
+                    message,
+                )
+            selected = int(
+                planner_result.goalset_index.reshape(-1)[0].item()
+            )
+            if selected < 0 or selected >= len(candidates):
+                raise RequestError(
+                    PlanGraspMotion.Result.TRAJECTORY_INVALID,
+                    f"CuRobo returned invalid grasp candidate index {selected}",
+                )
+            goal_handle.publish_feedback(
+                self._grasp_feedback(
+                    PlanGraspMotion.Feedback.STAGE_VALIDATING_TRAJECTORIES,
+                    "validating approach and insertion trajectories",
+                    0.85,
+                    self._backend.last_planning_attempts,
+                )
+            )
+            approach_plan, insertion_plan = self._backend.grasp_phase_plans(
+                planner_result
+            )
+            if approach_plan is None or insertion_plan is None:
+                raise RequestError(
+                    PlanGraspMotion.Result.TRAJECTORY_INVALID,
+                    "CuRobo grasp result is missing a required phase",
+                )
+            approach = self._trajectory_from_curobo(approach_plan)
+            insertion = self._trajectory_from_curobo(insertion_plan)
+            approach_metrics = self._trajectory_metrics(approach)
+            insertion_metrics = self._trajectory_metrics(insertion)
+            self._log_trajectory_summary(approach_metrics)
+            self._log_trajectory_summary(insertion_metrics)
+            self._validate_trajectory_start(start, approach)
+            self._validate_trajectory_start(
+                approach.points[-1].positions,
+                insertion,
+            )
+            self._validate_motion(insertion_metrics, True)
+            groups = joint_groups_for_active_tool(
+                self._backend.joint_names, request.tool_frame
+            )
+            inactive_names = [
+                self._ros_joint_names[index] for index in groups.inactive_arm
+            ]
+            self._validate_inactive_arm_motion(
+                approach_metrics, inactive_names
+            )
+            self._validate_inactive_arm_motion(
+                insertion_metrics, inactive_names
+            )
+            self._validate_cartesian_endpoint(
+                request.tool_frame,
+                candidates[selected],
+                (self._position_tolerance, self._orientation_tolerance),
+                True,
+                insertion,
+            )
+            result = PlanGraspMotion.Result()
+            result.success = True
+            result.error_code = PlanGraspMotion.Result.SUCCESS
+            result.message = (
+                "grasp approach and insertion planning succeeded; "
+                "attach before planning lift"
+            )
+            result.selected_candidate_index = selected
+            result.selected_grasp_pose = request.grasp_candidates[selected]
+            result.approach_trajectory = approach
+            result.insertion_trajectory = insertion
+            result.planning_time = duration_from_seconds(
+                time.monotonic() - started
+            )
+            result.attempts = self._backend.last_planning_attempts
+            goal_handle.publish_feedback(
+                self._grasp_feedback(
+                    PlanGraspMotion.Feedback.STAGE_COMPLETE,
+                    "complete; lift intentionally omitted",
+                    1.0,
+                    self._backend.last_planning_attempts,
+                )
+            )
+            goal_handle.succeed()
+            return result
+        except RequestError as exc:
+            return self._grasp_failure(goal_handle, exc.code, str(exc))
+        except Exception as exc:
+            self.get_logger().error(f"grasp planning request failed: {exc}")
+            return self._grasp_failure(
+                goal_handle,
+                PlanGraspMotion.Result.INTERNAL_ERROR,
+                str(exc),
+            )
+        finally:
+            self._planning_lock.release()
+
+    def _validate_cartesian_endpoint(
+        self,
+        tool_frame: str,
+        target: Sequence[float],
+        final_tolerance: tuple[float, float],
+        track_orientation: bool,
+        trajectory: JointTrajectory,
+    ) -> None:
+        final_positions = list(trajectory.points[-1].positions)
+        reached = self._backend.compute_tool_poses(final_positions)[tool_frame]
+        error = pose_error(target, reached)
+        self.get_logger().info(
+            f"Cartesian terminal FK {tool_frame}: position_error_m="
+            f"{error.position_m:.6f}, orientation_error_rad="
+            f"{error.orientation_rad:.6f}"
+        )
+        orientation_failed = (
+            track_orientation and error.orientation_rad > final_tolerance[1]
+        )
+        if error.position_m > final_tolerance[0] or orientation_failed:
+            raise RequestError(
+                PlanCartesianPath.Result.TRAJECTORY_INVALID,
+                f"Cartesian endpoint misses {tool_frame}: position_error_m="
+                f"{error.position_m:.6f} (limit {final_tolerance[0]:.6f}), "
+                f"orientation_error_rad={error.orientation_rad:.6f} "
+                f"(limit {final_tolerance[1]:.6f}, "
+                f"tracked={track_orientation})",
+            )
+
+    def _execute_cartesian(self, goal_handle: Any):
+        if not self._planning_lock.acquire(blocking=False):
+            return self._cartesian_failure(
+                goal_handle,
+                PlanCartesianPath.Result.BUSY,
+                "another planning request is active",
+            )
+        started = time.monotonic()
+        try:
+            request = goal_handle.request
+            self.get_logger().info(
+                f"Cartesian planning request: request_id={request.request_id!r}, "
+                f"phase_name={request.phase_name!r}, "
+                f"tool_frame={request.tool_frame!r}, "
+                f"waypoints={len(request.waypoints)}, "
+                f"use_current_state={request.use_current_state}"
+            )
+            goal_handle.publish_feedback(
+                self._cartesian_feedback(
+                    PlanCartesianPath.Feedback.STAGE_VALIDATING_REQUEST,
+                    "validating Cartesian request",
+                    0.1,
+                )
+            )
+            start = self._start_positions(request)
+            waypoints, path_tolerance, final_tolerance, motion_required = (
+                self._cartesian_request(request, start)
+            )
+            attempts = self._attempts(request.max_attempts)
+            if goal_handle.is_cancel_requested:
+                return self._cartesian_failure(
+                    goal_handle,
+                    PlanCartesianPath.Result.CANCELLED,
+                    "request cancelled",
+                )
+            goal_handle.publish_feedback(
+                self._cartesian_feedback(
+                    PlanCartesianPath.Feedback.STAGE_PLANNING,
+                    f"running Cartesian TrajOpt with "
+                    f"trajopt_seeds={self._backend.num_trajopt_seeds}, "
+                    f"max_attempts={attempts}",
+                    0.35,
+                )
+            )
+            planner_result = self._backend.plan_pose_waypoints(
+                start,
+                request.tool_frame,
+                waypoints,
+                path_tolerance=path_tolerance,
+                final_tolerance=final_tolerance,
+                max_attempts=attempts,
+                track_orientation=bool(request.track_orientation),
+                outer_iterations=int(
+                    self.get_parameter("cartesian_outer_iterations").value
+                ),
+            )
+            telemetry = self._backend.telemetry(planner_result)
+            self._log_planner_telemetry(telemetry)
+            if goal_handle.is_cancel_requested:
+                return self._cartesian_failure(
+                    goal_handle,
+                    PlanCartesianPath.Result.CANCELLED,
+                    "request cancelled",
+                )
+            if not self._backend.succeeded(planner_result):
+                return self._cartesian_failure(
+                    goal_handle,
+                    PlanCartesianPath.Result.PLANNING_FAILED,
+                    "CuRobo did not find a valid Cartesian trajectory",
+                )
+            goal_handle.publish_feedback(
+                self._cartesian_feedback(
+                    PlanCartesianPath.Feedback.STAGE_VALIDATING_TRAJECTORY,
+                    "converting and validating Cartesian trajectory",
+                    0.85,
+                    self._backend.last_planning_attempts,
+                )
+            )
+            trajectory = self._trajectory_message(planner_result)
+            metrics = self._trajectory_metrics(trajectory)
+            self._log_trajectory_summary(metrics)
+            self._validate_trajectory_start(start, trajectory)
+            self._validate_motion(metrics, motion_required)
+            groups = joint_groups_for_active_tool(
+                self._backend.joint_names, request.tool_frame
+            )
+            self._validate_inactive_arm_motion(
+                metrics,
+                [self._ros_joint_names[index] for index in groups.inactive_arm],
+            )
+            self._validate_cartesian_endpoint(
+                request.tool_frame,
+                waypoints[-1],
+                final_tolerance,
+                bool(request.track_orientation),
+                trajectory,
+            )
+            result = PlanCartesianPath.Result()
+            result.success = True
+            result.error_code = PlanCartesianPath.Result.SUCCESS
+            result.message = "Cartesian planning succeeded"
+            result.trajectory = trajectory
+            result.planning_time = duration_from_seconds(time.monotonic() - started)
+            result.attempts = self._backend.last_planning_attempts
+            goal_handle.publish_feedback(
+                self._cartesian_feedback(
+                    PlanCartesianPath.Feedback.STAGE_COMPLETE,
+                    "complete",
+                    1.0,
+                    self._backend.last_planning_attempts,
+                )
+            )
+            goal_handle.succeed()
+            return result
+        except RequestError as exc:
+            return self._cartesian_failure(goal_handle, exc.code, str(exc))
+        except Exception as exc:
+            self.get_logger().error(f"Cartesian planning request failed: {exc}")
+            return self._cartesian_failure(
+                goal_handle,
+                PlanCartesianPath.Result.INTERNAL_ERROR,
+                str(exc),
+            )
+        finally:
+            self._planning_lock.release()
+
     def _execute(self, goal_handle: Any):
         if not self._planning_lock.acquire(blocking=False):
             return self._failure(
@@ -1056,6 +1658,8 @@ class CuroboPlannerNode(Node):
 
     def destroy_node(self) -> bool:
         self._action_server.destroy()
+        self._cartesian_action_server.destroy()
+        self._grasp_action_server.destroy()
         self._backend.close()
         return super().destroy_node()
 

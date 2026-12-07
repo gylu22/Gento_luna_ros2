@@ -25,3 +25,8 @@
     use_cuda_graph: true
     warmup: true
     warmup_iterations: 5
+    maximum_cartesian_waypoints: 72
+    cartesian_outer_iterations: 4
+    maximum_grasp_candidates: 16
+    left_grasp_contact_links: [Arm_L10_Link, Arm_L11_Link]
+    right_grasp_contact_links: [Arm_R10_Link, Arm_R11_Link]

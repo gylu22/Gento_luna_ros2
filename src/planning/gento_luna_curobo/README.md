@@ -10,7 +10,7 @@ The first migration stage provides:
 - configuration validation without CUDA initialization;
 - an explicit CuRobo-to-ROS joint-name map;
 - a persistent `MotionPlanner` backend using the public CuRobo v2 API;
-- joint-space and dual finger-TCP pose planning entry points;
+- joint-space, Finger-TCP pose, and ordered Cartesian planning entry points;
 - a command-line smoke test.
 
 Only `Arm_L_Finger_TCP` and `Arm_R_Finger_TCP` are planning targets.
@@ -41,6 +41,8 @@ robot namespace.
 | Subscription | `joint_states` | `sensor_msgs/msg/JointState` | Current complete planning state |
 | Subscription | `scene/object_states` | `gento_luna_interfaces/msg/SceneObjectStateArray` | Dynamic obstacle poses in `base_Link` |
 | Action | `plan_whole_body` | `gento_luna_interfaces/action/PlanWholeBody` | Collision-checked planning only |
+| Action | `plan_cartesian_path` | `gento_luna_interfaces/action/PlanCartesianPath` | Ordered Cartesian path for one Finger TCP |
+| Action | `plan_grasp_motion` | `gento_luna_interfaces/action/PlanGraspMotion` | Grasp selection, approach, and Cartesian insertion |
 | Service | `update_object_attachment` | `gento_luna_interfaces/srv/UpdateObjectAttachment` | Finger-TCP payload lifecycle |
 
 Runtime parameters are defined in `config/planner_params.yaml`. Parameters with
@@ -60,6 +62,21 @@ the current state, uses the selected IK solutions as `seed_config`, and builds
 linear or graph-based `seed_traj` trajectories before TrajOpt. The node logs
 the effective seed counts at startup and validates the final trajectory with
 Finger-TCP forward kinematics before reporting success.
+
+`plan_cartesian_path` excludes the measured start pose from its waypoint list.
+It tracks the requested Finger TCP through one to
+`maximum_cartesian_waypoints` poses and automatically holds the other Finger
+TCP at its start pose. `cartesian_outer_iterations` limits the initial
+solve/check passes. Path and final tolerances are separate, and the inactive
+arm joint-motion guard remains active.
+
+`plan_grasp_motion` accepts up to `maximum_grasp_candidates` poses for one
+Finger TCP. CuRobo ranks reachable IK candidates against the measured start,
+plans a collision-checked approach, and then plans the constrained insertion.
+Only the selected side's configured finger links are allowed to contact during
+selection and insertion. The result intentionally has no lift trajectory: the
+caller must execute both phases, close/attach the object in MuJoCo and CuRobo,
+then request a payload-aware lift through `plan_cartesian_path`.
 
 Each request now emits a reproducible planning baseline to the node log:
 
@@ -92,6 +109,10 @@ ros2 launch gento_luna_curobo planner.launch.py
 ros2 run gento_luna_curobo plan_joint_client --joint Joint1_L --delta 0.05
 ros2 run gento_luna_curobo plan_pose_client \
   --left-pose X Y Z QW QX QY QZ
+ros2 run gento_luna_curobo plan_cartesian_client \
+  --tool-frame Arm_L_Finger_TCP \
+  --waypoint X1 Y1 Z1 QW1 QX1 QY1 QZ1 \
+  --waypoint X2 Y2 Z2 QW2 QX2 QY2 QZ2
 ```
 
 `plan_pose_client` accepts `--left-pose`, `--right-pose`, or both. An omitted
@@ -111,7 +132,8 @@ The single-arm policy parameters are:
 
 Launch arguments include `namespace`, `params_file`, `world_config`,
 `joint_states_topic`, `object_states_topic`, `planning_action`,
-`attachment_service`, and `use_sim_time`. The adapter
+`cartesian_planning_action`, `grasp_planning_action`, `attachment_service`,
+and `use_sim_time`. The adapter
 validates `frame_id: base_Link`
 and converts neutral list-form cuboids to CuRobo v2's name-keyed scene schema;
 MuJoCo-only physics fields are intentionally omitted from that projection.

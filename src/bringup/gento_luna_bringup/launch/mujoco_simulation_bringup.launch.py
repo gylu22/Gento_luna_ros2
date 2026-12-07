@@ -47,6 +47,8 @@ def generate_launch_description() -> LaunchDescription:
     joint_states_topic = LaunchConfiguration("joint_states_topic")
     joint_commands_topic = LaunchConfiguration("joint_commands_topic")
     planning_action = LaunchConfiguration("planning_action")
+    cartesian_planning_action = LaunchConfiguration("cartesian_planning_action")
+    grasp_planning_action = LaunchConfiguration("grasp_planning_action")
     trajectory_action = LaunchConfiguration("trajectory_action")
     reset_service = LaunchConfiguration("reset_service")
     object_states_topic = LaunchConfiguration("object_states_topic")
@@ -83,6 +85,8 @@ def generate_launch_description() -> LaunchDescription:
             "world_config": world_config,
             "joint_states_topic": joint_states_topic,
             "planning_action": planning_action,
+            "cartesian_planning_action": cartesian_planning_action,
+            "grasp_planning_action": grasp_planning_action,
             "object_states_topic": object_states_topic,
             "attachment_service": attachment_service,
             "use_sim_time": use_sim_time,
@@ -145,6 +149,12 @@ def generate_launch_description() -> LaunchDescription:
                 "joint_commands_topic", default_value="joint_commands"
             ),
             DeclareLaunchArgument("planning_action", default_value="plan_whole_body"),
+            DeclareLaunchArgument(
+                "cartesian_planning_action", default_value="plan_cartesian_path"
+            ),
+            DeclareLaunchArgument(
+                "grasp_planning_action", default_value="plan_grasp_motion"
+            ),
             DeclareLaunchArgument(
                 "trajectory_action", default_value="follow_joint_trajectory"
             ),

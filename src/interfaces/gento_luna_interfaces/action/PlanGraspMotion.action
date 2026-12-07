@@ -1,0 +1,52 @@
+# Select a grasp candidate and plan approach plus Cartesian insertion.
+# Lift is deliberately excluded until the object is physically and
+# collision-geometrically attached.
+uint8 AXIS_X=0
+uint8 AXIS_Y=1
+uint8 AXIS_Z=2
+
+bool use_current_state
+sensor_msgs/JointState start_state
+
+string tool_frame
+geometry_msgs/PoseStamped[] grasp_candidates
+uint8 approach_axis
+float64 approach_offset_m
+bool approach_in_tool_frame
+float64 path_position_tolerance
+float64 path_orientation_tolerance
+string request_id
+---
+uint16 SUCCESS=0
+uint16 INVALID_REQUEST=1
+uint16 START_STATE_UNAVAILABLE=2
+uint16 START_STATE_STALE=3
+uint16 START_STATE_INCOMPLETE=4
+uint16 PLANNING_FAILED=7
+uint16 TRAJECTORY_INVALID=8
+uint16 CANCELLED=9
+uint16 BUSY=10
+uint16 INTERNAL_ERROR=255
+
+bool success
+uint16 error_code
+string message
+uint32 selected_candidate_index
+geometry_msgs/PoseStamped selected_grasp_pose
+trajectory_msgs/JointTrajectory approach_trajectory
+trajectory_msgs/JointTrajectory insertion_trajectory
+builtin_interfaces/Duration planning_time
+uint32 attempts
+---
+uint8 STAGE_QUEUED=0
+uint8 STAGE_VALIDATING_REQUEST=1
+uint8 STAGE_SELECTING_GRASP=2
+uint8 STAGE_PLANNING_APPROACH=3
+uint8 STAGE_PLANNING_INSERTION=4
+uint8 STAGE_VALIDATING_TRAJECTORIES=5
+uint8 STAGE_COMPLETE=6
+
+uint8 stage
+string stage_message
+float32 progress
+uint32 current_attempt

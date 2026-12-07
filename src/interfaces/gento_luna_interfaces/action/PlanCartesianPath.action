@@ -1,0 +1,49 @@
+# Plan one configured Finger TCP through ordered Cartesian waypoints.
+# The current TCP pose is implicit and must not be repeated in waypoints.
+bool use_current_state
+sensor_msgs/JointState start_state
+
+string tool_frame
+geometry_msgs/PoseStamped[] waypoints
+
+# Positive tolerances in metres and radians. Path tolerances apply to every
+# interpolated sample; final tolerances apply to the last waypoint.
+float64 path_position_tolerance
+float64 path_orientation_tolerance
+float64 final_position_tolerance
+float64 final_orientation_tolerance
+bool track_orientation
+
+# Zero selects the server default.
+uint32 max_attempts
+string request_id
+string phase_name
+---
+uint16 SUCCESS=0
+uint16 INVALID_REQUEST=1
+uint16 START_STATE_UNAVAILABLE=2
+uint16 START_STATE_STALE=3
+uint16 START_STATE_INCOMPLETE=4
+uint16 PLANNING_FAILED=7
+uint16 TRAJECTORY_INVALID=8
+uint16 CANCELLED=9
+uint16 BUSY=10
+uint16 INTERNAL_ERROR=255
+
+bool success
+uint16 error_code
+string message
+trajectory_msgs/JointTrajectory trajectory
+builtin_interfaces/Duration planning_time
+uint32 attempts
+---
+uint8 STAGE_QUEUED=0
+uint8 STAGE_VALIDATING_REQUEST=1
+uint8 STAGE_PLANNING=2
+uint8 STAGE_VALIDATING_TRAJECTORY=3
+uint8 STAGE_COMPLETE=4
+
+uint8 stage
+string stage_message
+float32 progress
+uint32 current_attempt

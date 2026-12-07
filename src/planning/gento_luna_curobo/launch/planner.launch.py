@@ -21,6 +21,8 @@ def generate_launch_description() -> LaunchDescription:
     world_config = LaunchConfiguration("world_config")
     joint_states_topic = LaunchConfiguration("joint_states_topic")
     planning_action = LaunchConfiguration("planning_action")
+    cartesian_planning_action = LaunchConfiguration("cartesian_planning_action")
+    grasp_planning_action = LaunchConfiguration("grasp_planning_action")
     object_states_topic = LaunchConfiguration("object_states_topic")
     attachment_service = LaunchConfiguration("attachment_service")
     use_sim_time = LaunchConfiguration("use_sim_time")
@@ -53,6 +55,16 @@ def generate_launch_description() -> LaunchDescription:
                 description="Whole-body planning action name.",
             ),
             DeclareLaunchArgument(
+                "cartesian_planning_action",
+                default_value="plan_cartesian_path",
+                description="Cartesian waypoint planning action name.",
+            ),
+            DeclareLaunchArgument(
+                "grasp_planning_action",
+                default_value="plan_grasp_motion",
+                description="Grasp approach and insertion planning action name.",
+            ),
+            DeclareLaunchArgument(
                 "object_states_topic", default_value="scene/object_states"
             ),
             DeclareLaunchArgument(
@@ -79,6 +91,8 @@ def generate_launch_description() -> LaunchDescription:
                 remappings=[
                     ("joint_states", joint_states_topic),
                     ("plan_whole_body", planning_action),
+                    ("plan_cartesian_path", cartesian_planning_action),
+                    ("plan_grasp_motion", grasp_planning_action),
                     ("scene/object_states", object_states_topic),
                     ("update_object_attachment", attachment_service),
                 ],

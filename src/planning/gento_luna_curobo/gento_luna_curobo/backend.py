@@ -27,6 +27,7 @@ class PlannerOptions:
     interpolation_dt: float = 0.025
     use_cuda_graph: bool = True
     self_collision_check: bool = True
+    max_goalset: int = 16
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,100 @@ class PostureAwarePlanOutcome:
     diagnostics: PostureAwareIkDiagnostics
     inactive_joint_names: tuple[str, ...]
     used_pose_fallback: bool = False
+
+
+def waypoint_target_rows(
+    tool_frames: Sequence[str],
+    start_poses: Mapping[str, Sequence[float]],
+    active_tool: str,
+    waypoints_wxyz: Sequence[Sequence[float]],
+) -> tuple[
+    list[list[list[list[float]]]],
+    list[list[list[list[float]]]],
+]:
+    """Build normalized waypoint rows and hold every inactive tool pose."""
+    if active_tool not in tool_frames:
+        raise ValueError(
+            f"active tool must be one of {list(tool_frames)}; "
+            f"received {active_tool!r}"
+        )
+    if not waypoints_wxyz:
+        raise ValueError("at least one Cartesian waypoint is required")
+    if len(waypoints_wxyz) > 72:
+        raise ValueError(
+            "the configured 16-knot planner supports at most 72 waypoints"
+        )
+    missing = [frame for frame in tool_frames if frame not in start_poses]
+    if missing:
+        raise ValueError(f"start poses are missing tool frames: {missing}")
+
+    position_rows: list[list[list[list[float]]]] = []
+    quaternion_rows: list[list[list[list[float]]]] = []
+    for index, waypoint in enumerate(waypoints_wxyz):
+        values = [float(value) for value in waypoint]
+        if len(values) != 7 or not all(math.isfinite(value) for value in values):
+            raise ValueError(
+                f"waypoint {index} must contain seven finite xyz+wxyz values"
+            )
+        norm = math.sqrt(sum(value * value for value in values[3:]))
+        if norm < 1.0e-9:
+            raise ValueError(f"waypoint {index} quaternion has zero norm")
+        values[3:] = [value / norm for value in values[3:]]
+        targets = {
+            frame: values if frame == active_tool else list(start_poses[frame])
+            for frame in tool_frames
+        }
+        position_rows.append(
+            [[list(targets[frame][:3])] for frame in tool_frames]
+        )
+        quaternion_rows.append(
+            [[list(targets[frame][3:])] for frame in tool_frames]
+        )
+    return position_rows, quaternion_rows
+
+
+def grasp_candidate_rows(
+    tool_frames: Sequence[str],
+    start_poses: Mapping[str, Sequence[float]],
+    active_tool: str,
+    candidates_wxyz: Sequence[Sequence[float]],
+) -> tuple[list[list[list[float]]], list[list[list[float]]]]:
+    """Build one goalset while holding inactive tools at their start poses."""
+    if active_tool not in tool_frames:
+        raise ValueError(
+            f"active tool must be one of {list(tool_frames)}; "
+            f"received {active_tool!r}"
+        )
+    if not candidates_wxyz or len(candidates_wxyz) > 16:
+        raise ValueError("grasp candidates must contain between 1 and 16 poses")
+    missing = [frame for frame in tool_frames if frame not in start_poses]
+    if missing:
+        raise ValueError(f"start poses are missing tool frames: {missing}")
+
+    normalized: list[list[float]] = []
+    for index, candidate in enumerate(candidates_wxyz):
+        values = [float(value) for value in candidate]
+        if len(values) != 7 or not all(math.isfinite(value) for value in values):
+            raise ValueError(
+                f"candidate {index} must contain seven finite xyz+wxyz values"
+            )
+        norm = math.sqrt(sum(value * value for value in values[3:]))
+        if norm < 1.0e-9:
+            raise ValueError(f"candidate {index} quaternion has zero norm")
+        values[3:] = [value / norm for value in values[3:]]
+        normalized.append(values)
+
+    positions: list[list[list[float]]] = []
+    quaternions: list[list[list[float]]] = []
+    for frame in tool_frames:
+        targets = (
+            normalized
+            if frame == active_tool
+            else [list(start_poses[frame]) for _ in normalized]
+        )
+        positions.append([list(target[:3]) for target in targets])
+        quaternions.append([list(target[3:]) for target in targets])
+    return positions, quaternions
 
 
 class CuroboBackend:
@@ -75,6 +170,7 @@ class CuroboBackend:
             "use_cuda_graph": options.use_cuda_graph,
             "self_collision_check": options.self_collision_check,
             "random_seed": options.random_seed,
+            "max_goalset": options.max_goalset,
         }
         if options.num_ik_seeds is not None:
             kwargs["num_ik_seeds"] = options.num_ik_seeds
@@ -149,6 +245,7 @@ class CuroboBackend:
             object_name, pose, env_idx=0
         )
         self._world_cuboids[object_name]["pose"] = list(pose_wxyz)
+        self._planner.reset_seed()
 
     def enable_world_object(self, object_name: str, *, enable: bool) -> None:
         if object_name not in self._world_cuboids:
@@ -156,6 +253,7 @@ class CuroboBackend:
         self._planner.scene_collision_checker.enable_obstacle(
             object_name, enable=enable, env_idx=0
         )
+        self._planner.reset_seed()
 
     def attach_world_object(
         self,
@@ -202,6 +300,7 @@ class CuroboBackend:
         )
         self.update_world_object_pose(object_name, pose_wxyz)
         self.enable_world_object(object_name, enable=False)
+        self._planner.reset_seed()
         torch.cuda.synchronize(device_cfg.device)
         return payload_link
 
@@ -214,6 +313,7 @@ class CuroboBackend:
             link_name=payload_link, enable_obstacle_names=[]
         )
         self.enable_world_object(object_name, enable=True)
+        self._planner.reset_seed()
 
     def warmup(self, *, enable_graph: bool = True, iterations: int = 5) -> bool:
         return bool(
@@ -261,6 +361,49 @@ class CuroboBackend:
             for name in self.tool_frames
         }
         return GoalToolPose.from_poses(poses, ordered_tool_frames=self.tool_frames)
+
+    def _make_waypoint_goal(
+        self,
+        start_positions: Sequence[float],
+        active_tool: str,
+        waypoints_wxyz: Sequence[Sequence[float]],
+    ):
+        """Build a whole-robot waypoint goal while holding the inactive TCP."""
+        start_poses = self.compute_tool_poses(start_positions)
+        position_rows, quaternion_rows = waypoint_target_rows(
+            self.tool_frames,
+            start_poses,
+            active_tool,
+            waypoints_wxyz,
+        )
+
+        from curobo.types import GoalToolPose
+
+        device_cfg = self._planner.default_joint_state.device_cfg
+        position = device_cfg.to_device([position_rows])
+        quaternion = device_cfg.to_device([quaternion_rows])
+        return GoalToolPose(self.tool_frames, position, quaternion)
+
+    def _make_grasp_goal(
+        self,
+        start_positions: Sequence[float],
+        active_tool: str,
+        candidates_wxyz: Sequence[Sequence[float]],
+    ):
+        """Build ``[1, 1, links, candidates, xyz/wxyz]`` grasp targets."""
+        start_poses = self.compute_tool_poses(start_positions)
+        positions, quaternions = grasp_candidate_rows(
+            self.tool_frames,
+            start_poses,
+            active_tool,
+            candidates_wxyz,
+        )
+        from curobo.types import GoalToolPose
+
+        device_cfg = self._planner.default_joint_state.device_cfg
+        position = device_cfg.to_device([[positions]])
+        quaternion = device_cfg.to_device([[quaternions]])
+        return GoalToolPose(self.tool_frames, position, quaternion)
 
     def _set_tool_pose_tracking(self, tool_frame: str, *, enabled: bool) -> None:
         """Update both IK and TrajOpt through the MotionPlanner public API."""
@@ -506,6 +649,74 @@ class CuroboBackend:
             enable_graph_attempt=enable_graph_attempt,
             finetune_attempts=finetune_attempts,
             outer_iterations=outer_iterations,
+        )
+
+    def plan_pose_waypoints(
+        self,
+        start_positions: Sequence[float],
+        active_tool: str,
+        waypoints_wxyz: Sequence[Sequence[float]],
+        *,
+        path_tolerance: tuple[float, float],
+        final_tolerance: tuple[float, float],
+        max_attempts: int = 5,
+        finetune_attempts: int = 1,
+        track_orientation: bool = True,
+        outer_iterations: int = 4,
+    ):
+        """Plan an ordered Cartesian path while holding the other Finger TCP."""
+        goal = self._make_waypoint_goal(
+            start_positions, active_tool, waypoints_wxyz
+        )
+        return self._planner.plan_pose_waypoints(
+            goal,
+            self.make_joint_state(start_positions),
+            path_tolerance=path_tolerance,
+            final_tolerance=final_tolerance,
+            max_attempts=max_attempts,
+            finetune_attempts=finetune_attempts,
+            track_orientation=track_orientation,
+            outer_iterations=outer_iterations,
+        )
+
+    def plan_grasp(
+        self,
+        start_positions: Sequence[float],
+        active_tool: str,
+        candidates_wxyz: Sequence[Sequence[float]],
+        *,
+        approach_axis: str,
+        approach_offset_m: float,
+        approach_in_tool_frame: bool,
+        path_tolerance: tuple[float, float],
+        disable_collision_links: Sequence[str],
+    ):
+        """Plan grasp selection, approach, and insertion without lift."""
+        goal = self._make_grasp_goal(
+            start_positions,
+            active_tool,
+            candidates_wxyz,
+        )
+        return self._planner.plan_grasp(
+            goal,
+            self.make_joint_state(start_positions),
+            grasp_approach_axis=approach_axis,
+            grasp_approach_offset=approach_offset_m,
+            grasp_approach_in_tool_frame=approach_in_tool_frame,
+            plan_approach_to_grasp=True,
+            plan_grasp_to_lift=False,
+            disable_collision_links=list(disable_collision_links),
+            grasp_path_tolerance=path_tolerance,
+        )
+
+    @staticmethod
+    def grasp_phase_plans(result: Any) -> tuple[Any, Any]:
+        """Return trimmed approach and insertion trajectories."""
+        if result is None:
+            raise ValueError("grasp planning result is None")
+        return (
+            result.get_approach_interpolated_plan(),
+            result.get_grasp_interpolated_plan(),
         )
 
     @staticmethod

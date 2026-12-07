@@ -1,5 +1,11 @@
 # gento_luna_interfaces
 
+Project-owned ROS 2 interfaces. `PlanWholeBody` plans unconstrained endpoint
+motions, while `PlanCartesianPath` follows ordered Cartesian waypoints for one
+configured Finger TCP. `PlanGraspMotion` selects a grasp and returns separate
+approach and insertion trajectories; it deliberately excludes lift. Planning
+actions return trajectories and never execute them.
+
 This package contains only the project-specific ROS 2 interfaces used by the
 Gento Luna planning boundary. It has no dependency on planning, simulation, or
 driver packages.

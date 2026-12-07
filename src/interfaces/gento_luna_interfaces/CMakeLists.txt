@@ -14,6 +14,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SceneObjectState.msg"
   "msg/SceneObjectStateArray.msg"
   "srv/UpdateObjectAttachment.srv"
+  "action/PlanCartesianPath.action"
+  "action/PlanGraspMotion.action"
   "action/PlanWholeBody.action"
   DEPENDENCIES
     builtin_interfaces
