@@ -1,0 +1,224 @@
+"""Validate the shared world description and compose it with the robot MJCF."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+import xml.etree.ElementTree as ET
+
+import yaml
+
+
+def _vector(value: Any, length: int, label: str) -> list[float]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise ValueError(f"{label} must be a sequence")
+    if len(value) != length:
+        raise ValueError(f"{label} has {len(value)} values; expected {length}")
+    try:
+        result = [float(item) for item in value]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must contain only numbers") from exc
+    if not all(math.isfinite(item) for item in result):
+        raise ValueError(f"{label} contains NaN or Inf")
+    return result
+
+
+def _numbers(values: Sequence[float]) -> str:
+    return " ".join(f"{float(value):.12g}" for value in values)
+
+
+def load_world_scene(path: str | Path, expected_frame: str = "base_Link") -> dict[str, Any]:
+    """Load and validate the subset of the neutral scene used by MuJoCo."""
+    scene_path = Path(path).expanduser().resolve()
+    if not scene_path.is_file():
+        raise FileNotFoundError(f"world scene does not exist: {scene_path}")
+    data = yaml.safe_load(scene_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schema_version") != 2:
+        raise ValueError(f"expected world schema_version 2: {scene_path}")
+    if data.get("frame_id") != expected_frame:
+        raise ValueError(
+            f"world frame_id={data.get('frame_id')!r} does not match "
+            f"MuJoCo root frame {expected_frame!r}"
+        )
+    if data.get("representation") != "base_frame_axis_aligned_bounding_boxes":
+        raise ValueError("unsupported world representation")
+    entries = data.get("cuboid")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("world cuboid must be a non-empty list")
+
+    names: set[str] = set()
+    for index, entry in enumerate(entries):
+        label = f"cuboid[{index}]"
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"{label} must be a mapping")
+        name = entry.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{label}.name must be a non-empty string")
+        if name in names:
+            raise ValueError(f"duplicate cuboid name {name!r}")
+        names.add(name)
+        dims = _vector(entry.get("dims"), 3, f"{label}.dims")
+        if any(value <= 0.0 for value in dims):
+            raise ValueError(f"{label}.dims must be positive")
+        pose = _vector(entry.get("pose"), 7, f"{label}.pose")
+        if abs(math.sqrt(sum(value * value for value in pose[3:])) - 1.0) > 1.0e-3:
+            raise ValueError(f"{label}.pose quaternion must be normalized")
+        body_type = entry.get("body_type", "static")
+        if body_type not in ("static", "dynamic"):
+            raise ValueError(f"unsupported {label}.body_type={body_type!r}")
+        if body_type == "dynamic":
+            mass = entry.get("mass")
+            if isinstance(mass, bool) or not isinstance(mass, (int, float)):
+                raise ValueError(f"dynamic {label} requires a numeric mass")
+            if not math.isfinite(float(mass)) or float(mass) <= 0.0:
+                raise ValueError(f"dynamic {label}.mass must be finite and positive")
+        friction = _vector(
+            entry.get("friction", [0.9, 0.02, 0.002]), 3, f"{label}.friction"
+        )
+        if any(value < 0.0 for value in friction):
+            raise ValueError(f"{label}.friction must be non-negative")
+    return data
+
+
+def _configure_model_paths(root: ET.Element, model_path: Path) -> None:
+    compiler = root.find("compiler")
+    if compiler is None:
+        compiler = ET.SubElement(root, "compiler")
+    meshdir = compiler.get("meshdir")
+    if meshdir and not Path(meshdir).is_absolute():
+        compiler.set("meshdir", str((model_path.parent / meshdir).resolve()))
+
+
+def _apply_physics(root: ET.Element, scene: Mapping[str, Any]) -> None:
+    physics = scene.get("physics", {})
+    if not isinstance(physics, Mapping):
+        raise ValueError("physics must be a mapping")
+    option = root.find("option")
+    if option is None:
+        option = ET.SubElement(root, "option")
+    option.set("timestep", str(float(physics.get("timestep", 0.002))))
+    gravity = _vector(
+        physics.get("gravity", [0, 0, -9.81]), 3, "physics.gravity"
+    )
+    option.set("gravity", _numbers(gravity))
+    option.set("integrator", str(physics.get("integrator", "implicitfast")))
+    solver = physics.get("solver", {})
+    if not isinstance(solver, Mapping):
+        raise ValueError("physics.solver must be a mapping")
+    settings = {
+        "solver": solver.get("algorithm", "Newton"),
+        "cone": solver.get("cone", "elliptic"),
+        "iterations": int(solver.get("iterations", 100)),
+        "tolerance": float(solver.get("tolerance", 1.0e-10)),
+        "impratio": float(solver.get("impratio", 10.0)),
+        "noslip_iterations": int(solver.get("noslip_iterations", 0)),
+    }
+    for key, value in settings.items():
+        option.set(key, str(value))
+
+
+def _apply_environment(root: ET.Element, world: ET.Element, scene: Mapping[str, Any]) -> None:
+    physics = scene.get("physics", {})
+    visual = scene.get("visual", {})
+    if not isinstance(visual, Mapping):
+        raise ValueError("visual must be a mapping")
+    ground_physics = physics.get("ground", {}) if isinstance(physics, Mapping) else {}
+    ground_visual = visual.get("ground", {})
+    if not isinstance(ground_physics, Mapping) or not isinstance(ground_visual, Mapping):
+        raise ValueError("ground configuration must be a mapping")
+    floor = world.find("geom[@name='floor']")
+    if floor is None:
+        floor = ET.SubElement(world, "geom", name="floor", type="plane", pos="0 0 -0.001")
+    floor_friction = _vector(
+        ground_physics.get("friction", [0.9, 0.02, 0.002]),
+        3,
+        "physics.ground.friction",
+    )
+    floor_size = _vector(
+        ground_visual.get("size", [5.0, 5.0, 0.1]),
+        3,
+        "visual.ground.size",
+    )
+    floor.set("friction", _numbers(floor_friction))
+    floor.set("size", _numbers(floor_size))
+
+    camera = visual.get("camera", {})
+    if not isinstance(camera, Mapping):
+        raise ValueError("visual.camera must be a mapping")
+    statistic = root.find("statistic")
+    if statistic is None:
+        statistic = ET.SubElement(root, "statistic")
+    camera_center = _vector(
+        camera.get("center", [0, 0, 0.9]), 3, "visual.camera.center"
+    )
+    statistic.set("center", _numbers(camera_center))
+    statistic.set("extent", str(float(camera.get("extent", 3.0))))
+
+
+def _add_cuboids(world: ET.Element, scene: Mapping[str, Any]) -> None:
+    visual = scene.get("visual", {})
+    static_rgba = _vector(
+        visual.get("static_geometry_rgba", [0.5, 0.55, 0.6, 1]),
+        4,
+        "visual.static_geometry_rgba",
+    )
+    dynamic_rgba = _vector(
+        visual.get("dynamic_object_rgba", [0.2, 0.65, 0.3, 1]),
+        4,
+        "visual.dynamic_object_rgba",
+    )
+    for entry in scene["cuboid"]:
+        name = str(entry["name"])
+        dims = _vector(entry["dims"], 3, f"{name}.dims")
+        pose = _vector(entry["pose"], 7, f"{name}.pose")
+        attributes = {
+            "type": "box",
+            "size": _numbers([value * 0.5 for value in dims]),
+            "friction": _numbers(entry.get("friction", [0.9, 0.02, 0.002])),
+            "condim": "4",
+        }
+        if entry.get("body_type", "static") == "static":
+            ET.SubElement(
+                world,
+                "geom",
+                name=name,
+                pos=_numbers(pose[:3]),
+                quat=_numbers(pose[3:]),
+                rgba=_numbers(static_rgba),
+                **attributes,
+            )
+        else:
+            body = ET.SubElement(
+                world,
+                "body",
+                name=name,
+                pos=_numbers(pose[:3]),
+                quat=_numbers(pose[3:]),
+            )
+            ET.SubElement(body, "freejoint", name=f"{name}_free")
+            ET.SubElement(
+                body,
+                "geom",
+                name=f"{name}_geom",
+                mass=str(float(entry["mass"])),
+                rgba=_numbers(dynamic_rgba),
+                **attributes,
+            )
+
+
+def load_model_with_scene(mujoco: Any, model_path: str | Path, scene_path: str | Path):
+    """Compile the checked-in robot MJCF together with the shared YAML world."""
+    resolved_model = Path(model_path).expanduser().resolve()
+    scene = load_world_scene(scene_path)
+    tree = ET.parse(resolved_model)
+    root = tree.getroot()
+    _configure_model_paths(root, resolved_model)
+    _apply_physics(root, scene)
+    world = root.find("worldbody")
+    if world is None:
+        raise ValueError(f"MuJoCo model has no worldbody: {resolved_model}")
+    _apply_environment(root, world, scene)
+    _add_cuboids(world, scene)
+    xml = ET.tostring(root, encoding="unicode")
+    return mujoco.MjModel.from_xml_string(xml)

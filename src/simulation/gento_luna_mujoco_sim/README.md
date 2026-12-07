@@ -30,6 +30,11 @@ source install/setup.bash
 ros2 launch gento_luna_mujoco_sim mujoco_sim.launch.py
 ```
 
-Set `enable_viewer:=true` to open the MuJoCo viewer. Launch arguments also
-include `namespace`, `params_file`, `model_path`, the three topic names, and
-`reset_service`.
+Set `enable_viewer:=true` to open the MuJoCo viewer. The node composes
+`gento_luna_description/config/world_scene.yml` with the checked-in robot MJCF
+at startup. Static cuboids become fixed box geoms, dynamic cuboids become
+free-joint bodies, and the YAML physics/ground settings override the MJCF
+defaults. The source MJCF is not rewritten.
+
+Launch arguments also include `namespace`, `params_file`, `model_path`,
+`world_config`, the three topic names, and `reset_service`.

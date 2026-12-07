@@ -38,7 +38,10 @@ ros2 run gento_luna_trajectory_executor plan_and_execute_client \
 
 `--left-pose` and `--right-pose` are absolute Finger-TCP poses in `base_Link`,
 ordered as `x y z qw qx qy qz`. Supply either side or both sides. When only one
-side is supplied, the planner holds the omitted Finger TCP at its current pose.
+side is supplied, the omitted side selects the inactive arm. With the planner's
+default posture-aware policy, its joints are biased toward the current posture
+and bounded by `inactive_arm_max_delta_rad` rather than enforcing an exact TCP
+hold.
 The example targets a point 0.15 m forward from the zero-configuration left TCP
 pose. Reset or restart MuJoCo before using the example. For an arbitrary robot
 state, first obtain its current FK pose and choose a nearby reachable target.

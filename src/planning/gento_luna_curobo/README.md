@@ -2,7 +2,8 @@
 
 This package is the boundary between ROS 2 and the installed CuRobo v2
 development package. The validated `config/gento_luna.yml` remains the source
-of truth for CuRobo joint order and tool frames.
+of truth for CuRobo joint order and tool frames. The shared collision world is
+installed by `gento_luna_description` as `config/world_scene.yml`.
 
 The first migration stage provides:
 
@@ -17,12 +18,16 @@ Only `Arm_L_Finger_TCP` and `Arm_R_Finger_TCP` are planning targets.
 frames.
 
 It deliberately excludes WBC, force control, admittance, wrist F/T sensing,
-grasp task state machines, and partial/single-tool tracking policy.
+and grasp task state machines.
 
 The ROS Action server accepts joint-space plans and Finger-TCP plans. A
-single-arm request must target one Finger TCP and list the other one in
-`hold_links`. A dual-arm request supplies both Finger TCP targets. This keeps
-single-arm behavior explicit without reaching into CuRobo's internal solvers.
+single-arm request targets one Finger TCP and lists the other in `hold_links`.
+With `single_arm_posture_aware: true`, that sole hold entry selects the
+inactive side but does not impose an exact Cartesian constraint. The planner
+instead pins that arm in the explicit IK seeds, rejects candidates exceeding
+`inactive_arm_max_delta_rad`, and ranks the remaining candidates using
+inactive-arm, body, and head posture weights. A dual-arm request still supplies
+both Finger TCP targets and uses ordinary multi-tool pose planning.
 
 ## ROS interface
 
@@ -34,11 +39,20 @@ robot namespace.
 | Kind | Name | Type | Purpose |
 | --- | --- | --- | --- |
 | Subscription | `joint_states` | `sensor_msgs/msg/JointState` | Current complete planning state |
+| Subscription | `scene/object_states` | `gento_luna_interfaces/msg/SceneObjectStateArray` | Dynamic obstacle poses in `base_Link` |
 | Action | `plan_whole_body` | `gento_luna_interfaces/action/PlanWholeBody` | Collision-checked planning only |
+| Service | `update_object_attachment` | `gento_luna_interfaces/srv/UpdateObjectAttachment` | Finger-TCP payload lifecycle |
 
 Runtime parameters are defined in `config/planner_params.yaml`. Parameters with
 physical units use the `_m`, `_rad`, and `_sec` suffixes. The robot, world, and
 joint-name-map file paths can still be overridden as ROS parameters.
+
+Dynamic scene updates are deduplicated with
+`scene_update_position_epsilon_m` and
+`scene_update_orientation_epsilon_rad` before touching the GPU collision
+checker. `attachment_lock_timeout_sec` lets an attachment service wait through
+one short scene update while still returning `planner is busy` during a real
+planning request.
 
 The current single-problem configuration explicitly uses 32 IK seeds and 4
 TrajOpt seeds with `random_seed: 123`. CuRobo v2 ranks IK candidates against
@@ -46,6 +60,21 @@ the current state, uses the selected IK solutions as `seed_config`, and builds
 linear or graph-based `seed_traj` trajectories before TrajOpt. The node logs
 the effective seed counts at startup and validates the final trajectory with
 Finger-TCP forward kinematics before reporting success.
+
+Each request now emits a reproducible planning baseline to the node log:
+
+- request ID, goal type, start source, and configured attempt limit;
+- for pose requests, start and target poses plus Cartesian deltas for both
+  Finger TCPs;
+- effective IK/TrajOpt seed counts in action feedback;
+- CuRobo trajectory source, solver/total/timeopt times, and graph telemetry;
+- trajectory point count, duration, and per-joint maximum/endpoint travel;
+- trajectory start error and terminal joint/FK error.
+
+`minimum_trajectory_motion_rad` rejects a near-stationary result only when the
+requested joint or TCP target is outside its accepted tolerance. Set it to
+zero to disable that guard. `trajectory_start_tolerance_rad` and
+`joint_goal_tolerance_rad` control the corresponding boundary checks.
 
 The robot YAML uses `package://gento_luna_description/...` resource URIs. The
 adapter resolves them through the ament index and passes absolute installed
@@ -66,10 +95,33 @@ ros2 run gento_luna_curobo plan_pose_client \
 ```
 
 `plan_pose_client` accepts `--left-pose`, `--right-pose`, or both. An omitted
-Finger TCP is added to `hold_links` and keeps its start-state pose.
+Finger TCP is added to `hold_links`. With the default posture-aware policy it
+becomes the inactive arm posture preference; set `single_arm_posture_aware` to
+false to restore exact Cartesian hold behavior.
 
-Launch arguments include `namespace`, `params_file`, `joint_states_topic`,
-`planning_action`, and `use_sim_time`.
+The single-arm policy parameters are:
 
-Pass `--warmup` only when CUDA graph warmup is desired. An empty
-`world_scene.yml` intentionally starts the planner without world obstacles.
+- `single_arm_ik_candidates`: explicit IK candidate count, no greater than
+  `num_ik_seeds`;
+- `inactive_arm_max_delta_rad`: candidate and complete-trajectory safety bound;
+- `inactive_arm_distance_weight`, `body_distance_weight`, and
+  `head_distance_weight`: weighted joint-distance ranking terms;
+- `posture_aware_pose_fallback`: use active-tool pose planning if the selected
+  IK endpoint cannot be connected by `plan_cspace`.
+
+Launch arguments include `namespace`, `params_file`, `world_config`,
+`joint_states_topic`, `object_states_topic`, `planning_action`,
+`attachment_service`, and `use_sim_time`. The adapter
+validates `frame_id: base_Link`
+and converts neutral list-form cuboids to CuRobo v2's name-keyed scene schema;
+MuJoCo-only physics fields are intentionally omitted from that projection.
+
+Pass `--warmup` only when CUDA graph warmup is desired. To start without a
+world, construct `CuroboBackend` with `world_config=None`; the ROS node defaults
+to the shared collision scene.
+
+The attachment service accepts only `Arm_L_Finger_TCP` and
+`Arm_R_Finger_TCP`. Attached cuboids are replaced by eight conservative
+payload spheres on a fixed extra link under the selected TCP, and the original
+world obstacle is disabled until detach/restore. Gripper closure and force
+control are intentionally outside this stage.

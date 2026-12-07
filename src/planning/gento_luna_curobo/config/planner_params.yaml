@@ -9,6 +9,19 @@
     num_ik_seeds: 32
     num_trajopt_seeds: 4
     random_seed: 123
+    minimum_trajectory_motion_rad: 0.001
+    trajectory_start_tolerance_rad: 0.02
+    joint_goal_tolerance_rad: 0.01
+    single_arm_posture_aware: true
+    single_arm_ik_candidates: 32
+    inactive_arm_max_delta_rad: 0.35
+    inactive_arm_distance_weight: 10.0
+    body_distance_weight: 5.0
+    head_distance_weight: 10.0
+    posture_aware_pose_fallback: true
+    scene_update_position_epsilon_m: 0.0001
+    scene_update_orientation_epsilon_rad: 0.001
+    attachment_lock_timeout_sec: 0.5
     use_cuda_graph: true
     warmup: true
     warmup_iterations: 5

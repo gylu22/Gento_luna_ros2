@@ -194,6 +194,8 @@ class PlanAndExecuteClient(Node):
             return 5
         self.get_logger().info(
             f"planning succeeded: attempts={wrapped_plan.result.attempts}, "
+            f"planning_time_sec="
+            f"{duration_seconds(wrapped_plan.result.planning_time):.6f}, "
             f"points={len(trajectory.points)}, "
             f"duration_sec={duration_seconds(trajectory.points[-1].time_from_start):.3f}, "
             f"maximum_joint_travel_rad={maximum_joint_travel(trajectory):.6f}"
@@ -237,7 +239,8 @@ class PlanAndExecuteClient(Node):
     def _planning_feedback(self, message: Any) -> None:
         feedback = message.feedback
         self.get_logger().info(
-            f"planning stage={feedback.stage} progress={feedback.progress:.0%}"
+            f"planning stage={feedback.stage} progress={feedback.progress:.0%} "
+            f"attempt={feedback.current_attempt} {feedback.stage_message}"
         )
 
     def _execution_feedback(self, message: Any) -> None:
@@ -251,7 +254,7 @@ class PlanAndExecuteClient(Node):
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run one absolute Finger-TCP pose plan-and-execute request."""
+    """Run one posture-aware Finger-TCP pose plan-and-execute request."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--planning-action", default="plan_whole_body")
     parser.add_argument("--execution-action", default="follow_joint_trajectory")

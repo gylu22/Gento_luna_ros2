@@ -23,10 +23,12 @@ def generate_launch_description() -> LaunchDescription:
         / "MJCF"
         / "Gento_Luna_V3_0_M6SLite_750_D405GA_Gripper.xml"
     )
+    default_world = description_share / "config" / "world_scene.yml"
 
     namespace = LaunchConfiguration("namespace")
     params_file = LaunchConfiguration("params_file")
     model_path = LaunchConfiguration("model_path")
+    world_config = LaunchConfiguration("world_config")
     enable_viewer = LaunchConfiguration("enable_viewer")
     joint_states_topic = LaunchConfiguration("joint_states_topic")
     joint_commands_topic = LaunchConfiguration("joint_commands_topic")
@@ -53,6 +55,11 @@ def generate_launch_description() -> LaunchDescription:
                 description="Absolute path to the Gento Luna MJCF model.",
             ),
             DeclareLaunchArgument(
+                "world_config",
+                default_value=str(default_world),
+                description="Shared collision and MuJoCo world YAML file.",
+            ),
+            DeclareLaunchArgument(
                 "enable_viewer",
                 default_value="false",
                 description="Open the passive MuJoCo viewer.",
@@ -77,6 +84,7 @@ def generate_launch_description() -> LaunchDescription:
                     params_file,
                     {
                         "model_path": model_path,
+                        "world_config": world_config,
                         "enable_viewer": ParameterValue(
                             enable_viewer, value_type=bool
                         ),

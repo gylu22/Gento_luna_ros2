@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 import xml.etree.ElementTree as ET
@@ -25,11 +26,72 @@ def _load_yaml(path: Path, *, allow_empty: bool = False) -> dict[str, Any]:
     return value
 
 
-def scene_config_or_none(path: Path | None) -> str | None:
-    """Return a usable scene path; an intentionally empty file means no world."""
-    if path is None:
-        return None
-    return str(path) if _load_yaml(path, allow_empty=True) else None
+def _finite_scene_vector(value: Any, length: int, label: str) -> list[float]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise ConfigurationError(f"{label} must be a sequence")
+    if len(value) != length:
+        raise ConfigurationError(f"{label} has {len(value)} values; expected {length}")
+    try:
+        result = [float(item) for item in value]
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError(f"{label} must contain only numbers") from exc
+    if not all(math.isfinite(item) for item in result):
+        raise ConfigurationError(f"{label} contains NaN or Inf")
+    return result
+
+
+def load_curobo_scene(path: str | Path, expected_frame: str) -> dict[str, Any]:
+    """Validate the neutral world file and return CuRobo's native schema.
+
+    The shared description file also contains MuJoCo-only physics and body
+    fields. CuRobo v2 expects a mapping keyed by obstacle name, so passing the
+    neutral YAML path directly would not create the intended collision world.
+    """
+    config_path = Path(path).expanduser().resolve()
+    data = _load_yaml(config_path)
+    if data.get("schema_version") != 2:
+        raise ConfigurationError(
+            f"unsupported world schema_version={data.get('schema_version')!r}: "
+            f"{config_path}"
+        )
+    if data.get("frame_id") != expected_frame:
+        raise ConfigurationError(
+            f"world frame_id={data.get('frame_id')!r} does not match "
+            f"robot base_link={expected_frame!r}"
+        )
+    expected_representation = "base_frame_axis_aligned_bounding_boxes"
+    if data.get("representation") != expected_representation:
+        raise ConfigurationError(
+            f"world representation must be {expected_representation!r}"
+        )
+    revision = data.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise ConfigurationError("world revision must be an integer >= 1")
+
+    entries = data.get("cuboid")
+    if not isinstance(entries, list) or not entries:
+        raise ConfigurationError("world cuboid must be a non-empty list")
+    cuboids: dict[str, dict[str, list[float]]] = {}
+    for index, entry in enumerate(entries):
+        label = f"cuboid[{index}]"
+        if not isinstance(entry, Mapping):
+            raise ConfigurationError(f"{label} must be a mapping")
+        name = entry.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigurationError(f"{label}.name must be a non-empty string")
+        if name in cuboids:
+            raise ConfigurationError(f"duplicate cuboid name {name!r}")
+        dims = _finite_scene_vector(entry.get("dims"), 3, f"{label}.dims")
+        if any(value <= 0.0 for value in dims):
+            raise ConfigurationError(f"{label}.dims must be positive")
+        pose = _finite_scene_vector(entry.get("pose"), 7, f"{label}.pose")
+        quaternion_norm = math.sqrt(sum(value * value for value in pose[3:]))
+        if abs(quaternion_norm - 1.0) > 1.0e-3:
+            raise ConfigurationError(
+                f"{label} quaternion norm is {quaternion_norm:.6f}; expected 1"
+            )
+        cuboids[name] = {"dims": dims, "pose": pose}
+    return {"cuboid": cuboids}
 
 
 @dataclass(frozen=True)
@@ -78,6 +140,69 @@ def _float_vector(value: Any, length: int, label: str) -> tuple[float, ...]:
         raise ConfigurationError(f"{label} must contain only numbers") from exc
 
 
+def _validate_collision_model(kinematics: Mapping[str, Any]) -> None:
+    """Validate collision-link and sphere consistency before CuRobo loads it."""
+    link_names = kinematics.get("collision_link_names")
+    if not isinstance(link_names, Sequence) or isinstance(
+        link_names, (str, bytes)
+    ):
+        raise ConfigurationError("kinematics.collision_link_names must be a sequence")
+    collision_links = tuple(str(value) for value in link_names)
+    if not collision_links or any(not value for value in collision_links):
+        raise ConfigurationError(
+            "kinematics.collision_link_names must contain non-empty names"
+        )
+    if len(set(collision_links)) != len(collision_links):
+        raise ConfigurationError("kinematics.collision_link_names contains duplicates")
+
+    spheres_by_link = kinematics.get("collision_spheres")
+    if not isinstance(spheres_by_link, Mapping):
+        raise ConfigurationError("kinematics.collision_spheres must be a mapping")
+    sphere_links = {str(value) for value in spheres_by_link}
+    extra_spheres = kinematics.get("extra_collision_spheres") or {}
+    if not isinstance(extra_spheres, Mapping):
+        raise ConfigurationError(
+            "kinematics.extra_collision_spheres must be a mapping or null"
+        )
+    sphere_links.update(str(value) for value in extra_spheres)
+    missing = sorted(set(collision_links) - sphere_links)
+    unused = sorted(sphere_links - set(collision_links))
+    if missing or unused:
+        raise ConfigurationError(
+            "collision_link_names and collision_spheres must reference the same "
+            f"links; missing spheres={missing}, unlisted sphere links={unused}"
+        )
+
+    for link_name in collision_links:
+        if link_name in extra_spheres:
+            count = extra_spheres[link_name]
+            if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+                raise ConfigurationError(
+                    f"extra collision sphere count for {link_name!r} must be positive"
+                )
+            continue
+        spheres = spheres_by_link[link_name]
+        if not isinstance(spheres, Sequence) or isinstance(spheres, (str, bytes)):
+            raise ConfigurationError(
+                f"kinematics.collision_spheres.{link_name} must be a sequence"
+            )
+        if not spheres:
+            raise ConfigurationError(
+                f"kinematics.collision_spheres.{link_name} must not be empty"
+            )
+        for index, sphere in enumerate(spheres):
+            label = f"kinematics.collision_spheres.{link_name}[{index}]"
+            if not isinstance(sphere, Mapping):
+                raise ConfigurationError(f"{label} must be a mapping")
+            _finite_scene_vector(sphere.get("center"), 3, f"{label}.center")
+            try:
+                radius = float(sphere.get("radius"))
+            except (TypeError, ValueError) as exc:
+                raise ConfigurationError(f"{label}.radius must be a number") from exc
+            if not math.isfinite(radius) or radius <= 0.0:
+                raise ConfigurationError(f"{label}.radius must be finite and positive")
+
+
 def _validate_urdf_names(
     urdf_path: Path,
     base_link: str,
@@ -101,7 +226,10 @@ def _validate_urdf_names(
     if isinstance(collision_spheres, Mapping):
         required_links.update(str(value) for value in collision_spheres)
 
-    missing_links = sorted(required_links - urdf_links)
+    extra_links = kinematics.get("extra_links") or {}
+    if not isinstance(extra_links, Mapping):
+        raise ConfigurationError("kinematics.extra_links must be a mapping or null")
+    missing_links = sorted(required_links - urdf_links - set(extra_links))
     missing_joints = sorted(set(joint_names) - urdf_joints)
     if missing_links:
         raise ConfigurationError(
@@ -180,6 +308,7 @@ def load_robot_contract(path: str | Path) -> RobotContract:
             f"CuRobo asset root does not exist: {asset_root_path}"
         )
 
+    _validate_collision_model(kinematics)
     _validate_urdf_names(
         urdf_path,
         base_link,

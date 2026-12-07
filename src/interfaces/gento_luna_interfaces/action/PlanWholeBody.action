@@ -8,8 +8,9 @@ bool use_current_state
 sensor_msgs/JointState start_state
 
 # Tool-pose requests must account for both configured Finger TCPs. A TCP is
-# either present in tool_goals or in hold_links, never both. A held TCP keeps
-# its pose from the start state.
+# either present in tool_goals or in hold_links, never both. With the planner's
+# single_arm_posture_aware policy enabled, one target plus one hold entry uses
+# the hold side as a posture preference instead of an exact Cartesian hold.
 gento_luna_interfaces/ToolPoseGoal[] tool_goals
 string[] hold_links
 

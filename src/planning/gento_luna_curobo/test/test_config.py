@@ -1,10 +1,14 @@
 from pathlib import Path
 
+import yaml
+
 from gento_luna_curobo.config import (
+    ConfigurationError,
+    load_curobo_scene,
     load_joint_name_map,
     load_robot_contract,
-    scene_config_or_none,
 )
+import pytest
 
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -27,6 +31,17 @@ def test_robot_contract_matches_validated_configuration():
     assert len(contract.default_joint_position) == len(contract.joint_names)
 
 
+def test_robot_contract_rejects_collision_links_without_spheres(tmp_path):
+    source = PACKAGE / "config" / "gento_luna.yml"
+    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    data["kinematics"]["collision_spheres"].pop("base_Link")
+    invalid = tmp_path / "missing_collision_spheres.yml"
+    invalid.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="missing spheres=.*base_Link"):
+        load_robot_contract(invalid)
+
+
 def test_joint_name_map_is_bidirectional_and_unique():
     contract = load_robot_contract(PACKAGE / "config" / "gento_luna.yml")
     mapping = load_joint_name_map(PACKAGE / "config" / "joint_name_map.yml", contract)
@@ -36,5 +51,24 @@ def test_joint_name_map_is_bidirectional_and_unique():
     assert ros_names == list(contract.joint_names)
 
 
-def test_empty_world_scene_disables_world_model():
-    assert scene_config_or_none(PACKAGE / "config" / "world_scene.yml") is None
+WORLD_SCENE = (
+    PACKAGE.parents[1]
+    / "description"
+    / "gento_luna_description"
+    / "config"
+    / "world_scene.yml"
+)
+
+
+def test_world_scene_is_converted_to_curobo_schema():
+    scene = load_curobo_scene(WORLD_SCENE, "base_Link")
+    assert set(scene) == {"cuboid"}
+    assert len(scene["cuboid"]) == 13
+    assert scene["cuboid"]["target_cube"]["dims"] == [0.06, 0.06, 0.06]
+    assert set(scene["cuboid"]["left_table_top"]) == {"dims", "pose"}
+    assert scene["cuboid"]["bin_left"]["pose"][3:] == [1.0, 0.0, 0.0, 0.0]
+
+
+def test_world_scene_rejects_the_removed_base_footprint_frame():
+    with pytest.raises(ConfigurationError, match="base_link"):
+        load_curobo_scene(WORLD_SCENE, "base_footprint")

@@ -9,6 +9,10 @@ driver packages.
 - `ToolPoseGoal.msg`: a target pose and tolerances for one configured Finger TCP.
 - `PlanWholeBody.action`: requests a joint-space or Finger-TCP plan and returns a
   `trajectory_msgs/JointTrajectory`; it does not execute the trajectory.
+- `SceneObjectStateArray.msg`: named dynamic-object poses shared by MuJoCo and
+  the planner.
+- `UpdateObjectAttachment.srv`: atomically prepares, attaches, detaches, or
+  restores one world object at a Finger TCP.
 
 The action uses standard `sensor_msgs`, `geometry_msgs`, `trajectory_msgs`, and
 `builtin_interfaces` types wherever they are sufficient.

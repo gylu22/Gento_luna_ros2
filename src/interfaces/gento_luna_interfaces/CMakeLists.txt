@@ -6,15 +6,20 @@ find_package(builtin_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(trajectory_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ToolPoseGoal.msg"
+  "msg/SceneObjectState.msg"
+  "msg/SceneObjectStateArray.msg"
+  "srv/UpdateObjectAttachment.srv"
   "action/PlanWholeBody.action"
   DEPENDENCIES
     builtin_interfaces
     geometry_msgs
     sensor_msgs
+    std_msgs
     trajectory_msgs
 )
 

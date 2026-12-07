@@ -10,17 +10,28 @@ import sys
 from ament_index_python.packages import get_package_share_directory
 
 from gento_luna_curobo.backend import CuroboBackend, PlannerOptions
-from gento_luna_curobo.config import load_joint_name_map, load_robot_contract
+from gento_luna_curobo.config import (
+    load_curobo_scene,
+    load_joint_name_map,
+    load_robot_contract,
+)
+from gento_luna_curobo.posture_aware_ik import PostureAwareOptions
 
 
 def package_config(name: str) -> Path:
     return Path(get_package_share_directory("gento_luna_curobo")) / "config" / name
 
 
+def description_config(name: str) -> Path:
+    return Path(get_package_share_directory("gento_luna_description")) / "config" / name
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--robot-config", type=Path, default=package_config("gento_luna.yml"))
-    parser.add_argument("--world-config", type=Path, default=package_config("world_scene.yml"))
+    parser.add_argument(
+        "--world-config", type=Path, default=description_config("world_scene.yml")
+    )
     parser.add_argument(
         "--joint-name-map",
         type=Path,
@@ -32,7 +43,7 @@ def main() -> int:
         "--mode",
         choices=("joint", "single-left", "single-right", "dual"),
         default="joint",
-        help="Planning mode; single-tool modes hold the other Finger TCP.",
+        help="Planning mode; single-tool modes use posture-aware IK.",
     )
     parser.add_argument("--joint", default="Joint1_L")
     parser.add_argument("--delta", type=float, default=0.05)
@@ -40,6 +51,7 @@ def main() -> int:
     args = parser.parse_args()
 
     contract = load_robot_contract(args.robot_config)
+    world = load_curobo_scene(args.world_config, contract.base_link)
     name_map = load_joint_name_map(args.joint_name_map, contract)
     print(f"robot_config={contract.config_path}")
     print(f"urdf={contract.urdf_path}")
@@ -49,6 +61,8 @@ def main() -> int:
     print(f"curobo_joint_names={list(contract.joint_names)}")
     print(f"ros_joint_names={name_map.to_ros(contract.joint_names)}")
     print(f"tool_frames={list(contract.tool_frames)}")
+    print(f"world_config={args.world_config.resolve()}")
+    print(f"world_cuboids={list(world['cuboid'])}")
     if args.validate_only:
         return 0
     if args.mode == "joint" and args.joint not in contract.joint_names:
@@ -80,11 +94,23 @@ def main() -> int:
                 targets[link_name][0] += args.delta
             print(f"moved_tool_frames={moved_links}")
             print(f"tool_targets={targets}")
-            result = backend.plan_pose(
-                start,
-                targets,
-                max_attempts=args.max_attempts,
-            )
+            if len(moved_links) == 1:
+                outcome = backend.plan_posture_aware_pose(
+                    start,
+                    targets,
+                    moved_links[0],
+                    PostureAwareOptions(candidate_count=backend.num_ik_seeds),
+                    max_attempts=args.max_attempts,
+                )
+                print(f"posture_aware_ik={outcome.diagnostics.summary()}")
+                print(f"used_pose_fallback={outcome.used_pose_fallback}")
+                result = outcome.planner_result
+            else:
+                result = backend.plan_pose(
+                    start,
+                    targets,
+                    max_attempts=args.max_attempts,
+                )
         success = backend.succeeded(result)
         print(f"planning_success={success}")
         print(f"planning_attempts={backend.last_planning_attempts}")

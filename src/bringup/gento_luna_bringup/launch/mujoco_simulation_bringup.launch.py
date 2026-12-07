@@ -1,0 +1,182 @@
+"""Bring up the complete Gento Luna MuJoCo planning and execution stack."""
+
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def generate_launch_description() -> LaunchDescription:
+    """Start simulation, TF, CuRobo planning, and trajectory execution."""
+    description_share = Path(
+        get_package_share_directory("gento_luna_description")
+    )
+    simulation_share = Path(
+        get_package_share_directory("gento_luna_mujoco_sim")
+    )
+    planner_share = Path(get_package_share_directory("gento_luna_curobo"))
+    executor_share = Path(
+        get_package_share_directory("gento_luna_trajectory_executor")
+    )
+
+    default_model = (
+        description_share
+        / "MJCF"
+        / "Gento_Luna_V3_0_M6SLite_750_D405GA_Gripper.xml"
+    )
+    default_world = description_share / "config" / "world_scene.yml"
+    robot_description = (
+        description_share / "urdf" / "gento_luna.urdf"
+    ).read_text(encoding="utf-8")
+
+    namespace = LaunchConfiguration("namespace")
+    use_sim_time = LaunchConfiguration("use_sim_time")
+    enable_viewer = LaunchConfiguration("enable_viewer")
+    use_rviz = LaunchConfiguration("use_rviz")
+    model_path = LaunchConfiguration("model_path")
+    world_config = LaunchConfiguration("world_config")
+    mujoco_params_file = LaunchConfiguration("mujoco_params_file")
+    planner_params_file = LaunchConfiguration("planner_params_file")
+    executor_params_file = LaunchConfiguration("executor_params_file")
+    joint_states_topic = LaunchConfiguration("joint_states_topic")
+    joint_commands_topic = LaunchConfiguration("joint_commands_topic")
+    planning_action = LaunchConfiguration("planning_action")
+    trajectory_action = LaunchConfiguration("trajectory_action")
+    reset_service = LaunchConfiguration("reset_service")
+
+    mujoco_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(simulation_share / "launch" / "mujoco_sim.launch.py")
+        ),
+        launch_arguments={
+            "namespace": namespace,
+            "params_file": mujoco_params_file,
+            "model_path": model_path,
+            "world_config": world_config,
+            "enable_viewer": enable_viewer,
+            "joint_states_topic": joint_states_topic,
+            "joint_commands_topic": joint_commands_topic,
+            "clock_topic": "/clock",
+            "reset_service": reset_service,
+        }.items(),
+    )
+    planner_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(planner_share / "launch" / "planner.launch.py")
+        ),
+        launch_arguments={
+            "namespace": namespace,
+            "params_file": planner_params_file,
+            "world_config": world_config,
+            "joint_states_topic": joint_states_topic,
+            "planning_action": planning_action,
+            "use_sim_time": use_sim_time,
+        }.items(),
+    )
+    executor_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(executor_share / "launch" / "trajectory_executor.launch.py")
+        ),
+        launch_arguments={
+            "namespace": namespace,
+            "params_file": executor_params_file,
+            "joint_states_topic": joint_states_topic,
+            "joint_commands_topic": joint_commands_topic,
+            "action_name": trajectory_action,
+            "use_sim_time": use_sim_time,
+        }.items(),
+    )
+
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument(
+                "namespace",
+                default_value="",
+                description="ROS namespace shared by the simulation stack.",
+            ),
+            DeclareLaunchArgument(
+                "use_sim_time",
+                default_value="true",
+                description="Use MuJoCo's /clock as the ROS time source.",
+            ),
+            DeclareLaunchArgument(
+                "enable_viewer",
+                default_value="false",
+                description="Open the passive MuJoCo viewer.",
+            ),
+            DeclareLaunchArgument(
+                "use_rviz",
+                default_value="false",
+                description="Start RViz with the description configuration.",
+            ),
+            DeclareLaunchArgument("model_path", default_value=str(default_model)),
+            DeclareLaunchArgument("world_config", default_value=str(default_world)),
+            DeclareLaunchArgument(
+                "mujoco_params_file",
+                default_value=str(
+                    simulation_share / "config" / "mujoco_sim_params.yaml"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "planner_params_file",
+                default_value=str(planner_share / "config" / "planner_params.yaml"),
+            ),
+            DeclareLaunchArgument(
+                "executor_params_file",
+                default_value=str(executor_share / "config" / "executor_params.yaml"),
+            ),
+            DeclareLaunchArgument("joint_states_topic", default_value="joint_states"),
+            DeclareLaunchArgument(
+                "joint_commands_topic", default_value="joint_commands"
+            ),
+            DeclareLaunchArgument("planning_action", default_value="plan_whole_body"),
+            DeclareLaunchArgument(
+                "trajectory_action", default_value="follow_joint_trajectory"
+            ),
+            DeclareLaunchArgument("reset_service", default_value="reset_simulation"),
+            mujoco_launch,
+            Node(
+                package="robot_state_publisher",
+                executable="robot_state_publisher",
+                name="robot_state_publisher",
+                namespace=namespace,
+                output="screen",
+                parameters=[
+                    {
+                        "robot_description": robot_description,
+                        "use_sim_time": ParameterValue(
+                            use_sim_time, value_type=bool
+                        ),
+                    }
+                ],
+                remappings=[("joint_states", joint_states_topic)],
+            ),
+            planner_launch,
+            executor_launch,
+            Node(
+                package="rviz2",
+                executable="rviz2",
+                name="rviz2",
+                namespace=namespace,
+                output="screen",
+                arguments=[
+                    "-d",
+                    str(description_share / "rviz" / "gento_luna.rviz"),
+                ],
+                parameters=[
+                    {
+                        "use_sim_time": ParameterValue(
+                            use_sim_time, value_type=bool
+                        )
+                    }
+                ],
+                condition=IfCondition(use_rviz),
+            ),
+        ]
+    )

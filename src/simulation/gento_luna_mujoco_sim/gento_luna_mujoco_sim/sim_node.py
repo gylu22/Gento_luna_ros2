@@ -9,6 +9,7 @@ from typing import Sequence
 
 from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Time
+from gento_luna_interfaces.msg import SceneObjectState, SceneObjectStateArray
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -17,6 +18,7 @@ from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
 from .model import resolve_joint_bindings, set_position_targets
+from .scene import load_model_with_scene, load_world_scene
 
 
 def time_message(seconds: float) -> Time:
@@ -43,7 +45,9 @@ class MujocoSimNode(Node):
             / "MJCF"
             / "Gento_Luna_V3_0_M6SLite_750_D405GA_Gripper.xml"
         )
+        default_scene = description_share / "config" / "world_scene.yml"
         self.declare_parameter("model_path", str(default_model))
+        self.declare_parameter("world_config", str(default_scene))
         self.declare_parameter("publish_rate_hz", 50.0)
         self.declare_parameter("realtime_factor", 1.0)
         self.declare_parameter("command_timeout_sec", 0.5)
@@ -54,10 +58,26 @@ class MujocoSimNode(Node):
 
         self._mujoco = mujoco
         model_path = Path(self.get_parameter("model_path").value).expanduser()
+        world_config = Path(self.get_parameter("world_config").value).expanduser()
         if not model_path.is_file():
             raise FileNotFoundError(f"MuJoCo model does not exist: {model_path}")
-        self._model = mujoco.MjModel.from_xml_path(str(model_path.resolve()))
+        self._model = load_model_with_scene(mujoco, model_path, world_config)
         self._data = mujoco.MjData(self._model)
+        scene = load_world_scene(world_config)
+        self._dynamic_objects = {
+            str(entry["name"]): mujoco.mj_name2id(
+                self._model, mujoco.mjtObj.mjOBJ_BODY, str(entry["name"])
+            )
+            for entry in scene["cuboid"]
+            if entry.get("body_type", "static") == "dynamic"
+        }
+        missing_objects = [
+            name for name, body_id in self._dynamic_objects.items() if body_id < 0
+        ]
+        if missing_objects:
+            raise RuntimeError(
+                f"dynamic scene bodies missing from MuJoCo model: {missing_objects}"
+            )
         self._bindings = resolve_joint_bindings(mujoco, self._model)
         self._bindings_by_name = {binding.name: binding for binding in self._bindings}
         self._actuated = tuple(
@@ -85,6 +105,9 @@ class MujocoSimNode(Node):
             JointState, "joint_states", state_qos
         )
         self._clock_publisher = self.create_publisher(Clock, "clock", clock_qos)
+        self._object_state_publisher = self.create_publisher(
+            SceneObjectStateArray, "scene/object_states", state_qos
+        )
         self._command_subscription = self.create_subscription(
             JointState, "joint_commands", self._command_callback, command_qos
         )
@@ -107,7 +130,8 @@ class MujocoSimNode(Node):
         self._timer = self.create_timer(1.0 / publish_rate_hz, self._update)
         self.get_logger().info(
             f"loaded {model_path}: joints={len(self._bindings)}, "
-            f"actuators={len(self._actuated)}, step={self._model.opt.timestep}s"
+            f"actuators={len(self._actuated)}, step={self._model.opt.timestep}s, "
+            f"world={world_config}"
         )
 
     def _validate_parameters(self) -> None:
@@ -198,6 +222,20 @@ class MujocoSimNode(Node):
             for binding in self._bindings
         ]
         self._joint_state_publisher.publish(state)
+        object_states = SceneObjectStateArray()
+        object_states.header.stamp = stamp
+        object_states.header.frame_id = "base_Link"
+        for name, body_id in self._dynamic_objects.items():
+            item = SceneObjectState(name=name, dynamic=True)
+            item.pose.position.x = float(self._data.xpos[body_id, 0])
+            item.pose.position.y = float(self._data.xpos[body_id, 1])
+            item.pose.position.z = float(self._data.xpos[body_id, 2])
+            item.pose.orientation.w = float(self._data.xquat[body_id, 0])
+            item.pose.orientation.x = float(self._data.xquat[body_id, 1])
+            item.pose.orientation.y = float(self._data.xquat[body_id, 2])
+            item.pose.orientation.z = float(self._data.xquat[body_id, 3])
+            object_states.objects.append(item)
+        self._object_state_publisher.publish(object_states)
         self._clock_publisher.publish(Clock(clock=stamp))
 
     def destroy_node(self) -> bool:

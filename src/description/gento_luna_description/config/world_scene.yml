@@ -1,0 +1,111 @@
+schema_version: 2
+frame_id: base_Link
+revision: 4
+representation: base_frame_axis_aligned_bounding_boxes
+
+physics:
+  # Match the checked-in Gento Luna MJCF model.
+  timestep: 0.002
+  gravity: [0.0, 0.0, -9.81]
+  integrator: implicitfast
+  solver:
+    algorithm: Newton
+    cone: elliptic
+    iterations: 100
+    tolerance: 1.0e-10
+    impratio: 10.0
+    # Force-control/grasp-specific contact tuning is intentionally deferred.
+    noslip_iterations: 0
+  ground:
+    friction: [0.9, 0.02, 0.002]
+
+# MuJoCo-only appearance and initial viewer framing.
+visual:
+  ground:
+    # MuJoCo planes are physically infinite; size controls visible extent only.
+    size: [5.0, 5.0, 0.1]
+  static_geometry_rgba: [0.50, 0.55, 0.60, 1.0]
+  dynamic_object_rgba: [0.20, 0.65, 0.30, 1.0]
+  camera:
+    center: [0.45, -0.10, 0.85]
+    extent: 3.2
+
+# This simulator-neutral file is the scene source of truth. The adapters in
+# gento_luna_curobo and gento_luna_mujoco_sim validate this schema separately.
+# Pose order is xyz + wxyz, dimensions are full lengths in metres.
+cuboid:
+  # Mirrored side tables. Pedestal and top are contiguous; the final support
+  # surface is exactly z=1.0 m.
+  - name: left_table_body
+    body_type: static
+    dims: [1.20, 0.60, 0.94]
+    pose: [0.0, 1.05, 0.47, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: left_table_top
+    body_type: static
+    dims: [1.20, 0.68, 0.06]
+    pose: [0.0, 1.05, 0.97, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: right_table_body
+    body_type: static
+    dims: [1.20, 0.60, 0.94]
+    pose: [0.0, -1.05, 0.47, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: right_table_top
+    body_type: static
+    dims: [1.20, 0.68, 0.06]
+    pose: [0.0, -1.05, 0.97, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+
+  # Front open bin imported from bin_curobo_scene.yaml. Its source side-wall
+  # quaternions only contained a non-unit w component. These are axis-aligned
+  # bounding boxes, so their reviewed orientation is the identity quaternion.
+  - name: bin_bottom
+    body_type: static
+    dims: [1.15, 1.17, 0.70]
+    pose: [1.0, 0.0, 0.35, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_left
+    body_type: static
+    dims: [1.15, 0.02, 0.45]
+    pose: [1.0, 0.575, 0.925, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_right
+    body_type: static
+    dims: [1.15, 0.02, 0.45]
+    pose: [1.0, -0.575, 0.925, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_front_left
+    body_type: static
+    dims: [0.02, 0.23, 0.45]
+    pose: [0.435, 0.46, 0.925, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_front_right
+    body_type: static
+    dims: [0.02, 0.23, 0.45]
+    pose: [0.435, -0.46, 0.925, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_back_left
+    body_type: static
+    dims: [0.02, 0.23, 0.45]
+    pose: [1.565, 0.46, 0.925, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+  - name: bin_back_right
+    body_type: static
+    dims: [0.02, 0.23, 0.45]
+    pose: [1.565, -0.46, 0.925, 1.0, 0.0, 0.0, 0.0]
+    friction: [0.9, 0.02, 0.002]
+
+  # Dynamic objects rest on the bin floor (top surface z=0.70 m).
+  - name: target_cube
+    body_type: dynamic
+    dims: [0.06, 0.06, 0.06]
+    pose: [1.05, 0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
+    mass: 0.20
+    friction: [1.2, 0.02, 0.002]
+  - name: target_cube_01
+    body_type: dynamic
+    dims: [0.06, 0.06, 0.06]
+    pose: [0.95, -0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
+    mass: 0.20
+    friction: [1.2, 0.02, 0.002]

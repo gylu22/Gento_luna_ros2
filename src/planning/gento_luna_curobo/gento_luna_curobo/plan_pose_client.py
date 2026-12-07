@@ -49,9 +49,14 @@ class PlanPoseClient(Node):
             self.get_logger().error("planning action returned no result")
             return 4
         result = wrapped.result
+        planning_time_sec = (
+            float(result.planning_time.sec)
+            + float(result.planning_time.nanosec) * 1.0e-9
+        )
         self.get_logger().info(
             f"success={result.success}, code={result.error_code}, "
             f"message={result.message!r}, attempts={result.attempts}, "
+            f"planning_time_sec={planning_time_sec:.6f}, "
             f"joints={len(result.trajectory.joint_names)}, "
             f"points={len(result.trajectory.points)}"
         )
@@ -61,7 +66,7 @@ class PlanPoseClient(Node):
         feedback = message.feedback
         self.get_logger().info(
             f"stage={feedback.stage} progress={feedback.progress:.0%} "
-            f"{feedback.stage_message}"
+            f"attempt={feedback.current_attempt} {feedback.stage_message}"
         )
 
 
@@ -91,7 +96,7 @@ def tool_goal(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Build a single- or dual-Finger-TCP planning request."""
+    """Build a posture-aware single- or dual-Finger-TCP planning request."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--action-name", default="plan_whole_body")
     parser.add_argument("--left-pose", type=float, nargs=7, metavar="VALUE")

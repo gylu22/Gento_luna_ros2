@@ -11,6 +11,8 @@ from typing import Any, Sequence
 from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Duration
 from gento_luna_interfaces.action import PlanWholeBody
+from gento_luna_interfaces.msg import SceneObjectStateArray
+from gento_luna_interfaces.srv import UpdateObjectAttachment
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -22,6 +24,14 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from .backend import CuroboBackend, PlannerOptions
 from .config import load_joint_name_map
+from .planner_diagnostics import (
+    PlannerTelemetry,
+    TrajectoryMetrics,
+    pose_error,
+    quaternion_error_rad,
+    trajectory_metrics,
+)
+from .posture_aware_ik import PostureAwareOptions
 
 
 class RequestError(ValueError):
@@ -49,8 +59,13 @@ class CuroboPlannerNode(Node):
     def __init__(self) -> None:
         super().__init__("curobo_planner_node")
         share = Path(get_package_share_directory("gento_luna_curobo"))
+        description_share = Path(
+            get_package_share_directory("gento_luna_description")
+        )
         self.declare_parameter("robot_config", str(share / "config" / "gento_luna.yml"))
-        self.declare_parameter("world_config", str(share / "config" / "world_scene.yml"))
+        self.declare_parameter(
+            "world_config", str(description_share / "config" / "world_scene.yml")
+        )
         self.declare_parameter(
             "joint_name_map", str(share / "config" / "joint_name_map.yml")
         )
@@ -63,6 +78,19 @@ class CuroboPlannerNode(Node):
         self.declare_parameter("num_ik_seeds", 0)
         self.declare_parameter("num_trajopt_seeds", 0)
         self.declare_parameter("random_seed", 123)
+        self.declare_parameter("minimum_trajectory_motion_rad", 0.001)
+        self.declare_parameter("trajectory_start_tolerance_rad", 0.02)
+        self.declare_parameter("joint_goal_tolerance_rad", 0.01)
+        self.declare_parameter("single_arm_posture_aware", True)
+        self.declare_parameter("single_arm_ik_candidates", 32)
+        self.declare_parameter("inactive_arm_max_delta_rad", 0.35)
+        self.declare_parameter("inactive_arm_distance_weight", 10.0)
+        self.declare_parameter("body_distance_weight", 5.0)
+        self.declare_parameter("head_distance_weight", 10.0)
+        self.declare_parameter("posture_aware_pose_fallback", True)
+        self.declare_parameter("scene_update_position_epsilon_m", 0.0001)
+        self.declare_parameter("scene_update_orientation_epsilon_rad", 0.001)
+        self.declare_parameter("attachment_lock_timeout_sec", 0.5)
         self.declare_parameter("use_cuda_graph", True)
         self.declare_parameter("warmup", True)
         self.declare_parameter("warmup_iterations", 5)
@@ -78,6 +106,47 @@ class CuroboPlannerNode(Node):
         self._orientation_tolerance = float(
             self.get_parameter("orientation_tolerance_rad").value
         )
+        self._minimum_trajectory_motion = float(
+            self.get_parameter("minimum_trajectory_motion_rad").value
+        )
+        self._trajectory_start_tolerance = float(
+            self.get_parameter("trajectory_start_tolerance_rad").value
+        )
+        self._joint_goal_tolerance = float(
+            self.get_parameter("joint_goal_tolerance_rad").value
+        )
+        self._scene_position_epsilon = float(
+            self.get_parameter("scene_update_position_epsilon_m").value
+        )
+        self._scene_orientation_epsilon = float(
+            self.get_parameter("scene_update_orientation_epsilon_rad").value
+        )
+        self._attachment_lock_timeout = float(
+            self.get_parameter("attachment_lock_timeout_sec").value
+        )
+        self._single_arm_posture_aware = bool(
+            self.get_parameter("single_arm_posture_aware").value
+        )
+        self._posture_options = PostureAwareOptions(
+            candidate_count=int(self.get_parameter("single_arm_ik_candidates").value),
+            inactive_arm_max_delta_rad=float(
+                self.get_parameter("inactive_arm_max_delta_rad").value
+            ),
+            inactive_arm_distance_weight=float(
+                self.get_parameter("inactive_arm_distance_weight").value
+            ),
+            body_distance_weight=float(
+                self.get_parameter("body_distance_weight").value
+            ),
+            head_distance_weight=float(
+                self.get_parameter("head_distance_weight").value
+            ),
+            enable_pose_fallback=bool(
+                self.get_parameter("posture_aware_pose_fallback").value
+            ),
+            random_seed=int(self.get_parameter("random_seed").value),
+        )
+        self._posture_options.validate()
 
         def optional_positive(name: str) -> int | None:
             value = int(self.get_parameter(name).value)
@@ -94,6 +163,14 @@ class CuroboPlannerNode(Node):
         )
         self.get_logger().info("creating persistent CuRobo v2 MotionPlanner")
         self._backend = CuroboBackend(robot_config, world_config, options)
+        if self._posture_options.candidate_count > self._backend.num_ik_seeds:
+            effective_seeds = self._backend.num_ik_seeds
+            self._backend.close()
+            raise ValueError(
+                "single_arm_ik_candidates must not exceed num_ik_seeds: "
+                f"{self._posture_options.candidate_count} > "
+                f"{effective_seeds}"
+            )
         self._name_map = load_joint_name_map(name_map_path, self._backend.contract)
         self._ros_joint_names = self._name_map.to_ros(self._backend.joint_names)
         self._base_link = self._backend.contract.base_link
@@ -106,12 +183,32 @@ class CuroboPlannerNode(Node):
         self._planning_lock = threading.Lock()
         self._latest_positions: list[float] | None = None
         self._latest_state_time = 0.0
+        self._object_poses: dict[str, list[float]] = {}
+        self._applied_object_poses = {
+            name: self._backend.world_object_pose(name)
+            for name in self._backend.world_object_names
+        }
+        self._prepared_objects: set[str] = set()
+        self._attachments: dict[str, tuple[str, str]] = {}
         callback_group = ReentrantCallbackGroup()
         self._joint_state_subscription = self.create_subscription(
             JointStateMsg,
             "joint_states",
             self._joint_state_callback,
             qos_profile_sensor_data,
+            callback_group=callback_group,
+        )
+        self._object_state_subscription = self.create_subscription(
+            SceneObjectStateArray,
+            "scene/object_states",
+            self._object_state_callback,
+            1,
+            callback_group=callback_group,
+        )
+        self._attachment_service = self.create_service(
+            UpdateObjectAttachment,
+            "update_object_attachment",
+            self._attachment_callback,
             callback_group=callback_group,
         )
         self._action_server = ActionServer(
@@ -136,11 +233,29 @@ class CuroboPlannerNode(Node):
             "position_tolerance_m",
             "orientation_tolerance_rad",
             "interpolation_dt_sec",
+            "trajectory_start_tolerance_rad",
+            "joint_goal_tolerance_rad",
+            "inactive_arm_max_delta_rad",
+            "inactive_arm_distance_weight",
+            "body_distance_weight",
+            "head_distance_weight",
+            "scene_update_position_epsilon_m",
+            "scene_update_orientation_epsilon_rad",
+            "attachment_lock_timeout_sec",
         )
         for name in positive_parameters:
             value = float(self.get_parameter(name).value)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"parameter {name!r} must be finite and positive")
+
+        minimum_motion = float(
+            self.get_parameter("minimum_trajectory_motion_rad").value
+        )
+        if not math.isfinite(minimum_motion) or minimum_motion < 0.0:
+            raise ValueError(
+                "parameter 'minimum_trajectory_motion_rad' must be finite and "
+                "non-negative"
+            )
 
         default_attempts = int(self.get_parameter("default_max_attempts").value)
         maximum_attempts = int(self.get_parameter("maximum_max_attempts").value)
@@ -152,6 +267,8 @@ class CuroboPlannerNode(Node):
         for name in ("num_ik_seeds", "num_trajopt_seeds"):
             if int(self.get_parameter(name).value) < 0:
                 raise ValueError(f"parameter {name!r} must be non-negative")
+        if int(self.get_parameter("single_arm_ik_candidates").value) <= 0:
+            raise ValueError("parameter 'single_arm_ik_candidates' must be positive")
         if int(self.get_parameter("random_seed").value) < 0:
             raise ValueError("parameter 'random_seed' must be non-negative")
         if int(self.get_parameter("warmup_iterations").value) <= 0:
@@ -177,6 +294,162 @@ class CuroboPlannerNode(Node):
         with self._state_lock:
             self._latest_positions = positions
             self._latest_state_time = time.monotonic()
+
+    @staticmethod
+    def _pose_values(pose: Any) -> list[float]:
+        values = [
+            pose.position.x,
+            pose.position.y,
+            pose.position.z,
+            pose.orientation.w,
+            pose.orientation.x,
+            pose.orientation.y,
+            pose.orientation.z,
+        ]
+        if not all(math.isfinite(float(value)) for value in values):
+            raise ValueError("object pose contains NaN or Inf")
+        norm = math.sqrt(sum(float(value) ** 2 for value in values[3:]))
+        if norm < 1.0e-9:
+            raise ValueError("object pose quaternion has zero norm")
+        return [float(value) for value in values[:3]] + [
+            float(value) / norm for value in values[3:]
+        ]
+
+    def _object_state_callback(self, message: SceneObjectStateArray) -> None:
+        if message.header.frame_id != self._base_link:
+            return
+        updates: dict[str, list[float]] = {}
+        try:
+            for item in message.objects:
+                if item.name in self._backend.world_object_names:
+                    updates[item.name] = self._pose_values(item.pose)
+        except ValueError as exc:
+            self.get_logger().warning(f"ignored invalid scene object state: {exc}")
+            return
+        self._object_poses.update(updates)
+        changed = {
+            name: pose
+            for name, pose in updates.items()
+            if name not in self._attachments
+            and self._pose_changed(self._applied_object_poses.get(name), pose)
+        }
+        if not changed:
+            return
+        if not self._planning_lock.acquire(blocking=False):
+            return
+        try:
+            for name, pose in changed.items():
+                self._backend.update_world_object_pose(name, pose)
+                self._applied_object_poses[name] = pose
+        except Exception as exc:
+            self.get_logger().warning(f"scene object synchronization failed: {exc}")
+        finally:
+            self._planning_lock.release()
+
+    def _pose_changed(
+        self, previous: list[float] | None, current: list[float]
+    ) -> bool:
+        if previous is None:
+            return True
+        position_delta = math.sqrt(
+            sum((current[index] - previous[index]) ** 2 for index in range(3))
+        )
+        quaternion_dot = abs(
+            sum(previous[index] * current[index] for index in range(3, 7))
+        )
+        quaternion_dot = min(1.0, max(-1.0, quaternion_dot))
+        orientation_delta = 2.0 * math.acos(quaternion_dot)
+        return (
+            position_delta > self._scene_position_epsilon
+            or orientation_delta > self._scene_orientation_epsilon
+        )
+
+    def _attachment_pose(self, request: Any, object_name: str) -> list[float]:
+        if request.use_object_pose:
+            if request.object_pose.header.frame_id != self._base_link:
+                raise ValueError(
+                    f"object_pose frame must be {self._base_link!r}"
+                )
+            return self._pose_values(request.object_pose.pose)
+        return list(
+            self._object_poses.get(
+                object_name, self._backend.world_object_pose(object_name)
+            )
+        )
+
+    def _current_positions_for_attachment(self) -> list[float]:
+        with self._state_lock:
+            if self._latest_positions is None:
+                raise RuntimeError("no complete joint state is available")
+            return list(self._latest_positions)
+
+    def _attachment_callback(self, request: Any, response: Any) -> Any:
+        object_name = request.object_name.strip()
+        link_name = request.link_name.strip()
+        if object_name not in self._backend.world_object_names:
+            response.success = False
+            response.message = f"unknown world object {object_name!r}"
+            return response
+        if not self._planning_lock.acquire(timeout=self._attachment_lock_timeout):
+            response.success = False
+            response.message = "planner is busy"
+            return response
+        try:
+            operation = int(request.operation)
+            if operation == UpdateObjectAttachment.Request.PREPARE_GRASP:
+                if object_name in self._attachments:
+                    raise RuntimeError(f"{object_name!r} is already attached")
+                self._backend.enable_world_object(object_name, enable=False)
+                self._prepared_objects.add(object_name)
+                message = f"prepared {object_name!r} for grasp"
+            elif operation == UpdateObjectAttachment.Request.ATTACH:
+                if link_name not in self._backend.tool_frames:
+                    raise ValueError(
+                        f"link_name must be one of {self._backend.tool_frames}"
+                    )
+                if object_name in self._attachments:
+                    raise RuntimeError(f"{object_name!r} is already attached")
+                positions = self._current_positions_for_attachment()
+                pose = self._attachment_pose(request, object_name)
+                payload_link = self._backend.attach_world_object(
+                    object_name, link_name, positions, pose
+                )
+                self._attachments[object_name] = (link_name, payload_link)
+                self._prepared_objects.discard(object_name)
+                message = f"attached {object_name!r} to {link_name!r}"
+            elif operation == UpdateObjectAttachment.Request.DETACH:
+                attachment = self._attachments.get(object_name)
+                if attachment is None:
+                    raise RuntimeError(f"{object_name!r} is not attached")
+                if link_name and link_name != attachment[0]:
+                    raise ValueError(
+                        f"{object_name!r} is attached to {attachment[0]!r}"
+                    )
+                pose = self._attachment_pose(request, object_name)
+                self._backend.detach_world_object(
+                    object_name, attachment[1], pose
+                )
+                self._applied_object_poses[object_name] = pose
+                del self._attachments[object_name]
+                message = f"detached {object_name!r} from {attachment[0]!r}"
+            elif operation == UpdateObjectAttachment.Request.RESTORE:
+                if object_name in self._attachments:
+                    raise RuntimeError("cannot restore an attached object")
+                self._backend.enable_world_object(object_name, enable=True)
+                self._prepared_objects.discard(object_name)
+                message = f"restored {object_name!r}"
+            else:
+                raise ValueError(f"unsupported operation {operation}")
+            response.success = True
+            response.message = message
+            self.get_logger().info(message)
+        except Exception as exc:
+            response.success = False
+            response.message = str(exc)
+            self.get_logger().warning(f"attachment update failed: {exc}")
+        finally:
+            self._planning_lock.release()
+        return response
 
     def _ordered_positions(self, message: JointStateMsg, label: str) -> list[float]:
         if len(message.name) != len(message.position):
@@ -226,11 +499,14 @@ class CuroboPlannerNode(Node):
         return positions
 
     @staticmethod
-    def _feedback(stage: int, message: str, progress: float):
+    def _feedback(
+        stage: int, message: str, progress: float, current_attempt: int = 0
+    ):
         feedback = PlanWholeBody.Feedback()
         feedback.stage = stage
         feedback.stage_message = message
         feedback.progress = progress
+        feedback.current_attempt = current_attempt
         return feedback
 
     def _attempts(self, requested: int) -> int:
@@ -256,7 +532,7 @@ class CuroboPlannerNode(Node):
 
     def _pose_targets(
         self, request: PlanWholeBody.Goal, start: Sequence[float]
-    ) -> dict[str, list[float]]:
+    ) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
         target_names = [goal.link_name for goal in request.tool_goals]
         hold_names = list(request.hold_links)
         if len(set(target_names)) != len(target_names) or len(set(hold_names)) != len(
@@ -281,7 +557,8 @@ class CuroboPlannerNode(Node):
                 f"expected={sorted(expected)}, supplied={sorted(supplied)}",
             )
 
-        targets = self._backend.compute_tool_poses(start)
+        start_poses = self._backend.compute_tool_poses(start)
+        targets = {name: list(values) for name, values in start_poses.items()}
         for goal in request.tool_goals:
             self._validate_tolerance(goal)
             if goal.pose.header.frame_id != self._base_link:
@@ -313,7 +590,67 @@ class CuroboPlannerNode(Node):
             targets[goal.link_name] = list(values[:3]) + [
                 float(value) / norm for value in values[3:]
             ]
-        return targets
+        posture_mode = self._is_posture_aware_request(request)
+        for link_name in self._backend.tool_frames:
+            error = pose_error(targets[link_name], start_poses[link_name])
+            if link_name in target_names:
+                policy = "target"
+            elif posture_mode:
+                policy = "posture_preference"
+            else:
+                policy = "hold"
+            self.get_logger().info(
+                f"tool request {link_name}: policy={policy}, "
+                f"start={self._format_pose(start_poses[link_name])}, "
+                f"target={self._format_pose(targets[link_name])}, "
+                f"requested_position_delta_m={error.position_m:.6f}, "
+                f"requested_orientation_delta_rad={error.orientation_rad:.6f}"
+            )
+        return targets, start_poses
+
+    def _is_posture_aware_request(self, request: PlanWholeBody.Goal) -> bool:
+        return (
+            self._single_arm_posture_aware
+            and len(request.tool_goals) == 1
+            and len(request.hold_links) == 1
+            and {
+                request.tool_goals[0].link_name,
+                request.hold_links[0],
+            }
+            == set(self._backend.tool_frames)
+        )
+
+    @staticmethod
+    def _format_pose(values: Sequence[float]) -> str:
+        return "[" + ", ".join(f"{float(value):.6f}" for value in values) + "]"
+
+    def _log_joint_goal(
+        self, start: Sequence[float], goal: Sequence[float]
+    ) -> float:
+        deltas = [float(target) - float(current) for current, target in zip(start, goal)]
+        self.get_logger().info(
+            "joint request deltas rad: "
+            + ", ".join(
+                f"{name}={delta:+.6f}"
+                for name, delta in zip(self._ros_joint_names, deltas)
+            )
+        )
+        return max(abs(delta) for delta in deltas)
+
+    @staticmethod
+    def _pose_request_requires_motion(
+        request: PlanWholeBody.Goal,
+        start_poses: dict[str, list[float]],
+        targets: dict[str, list[float]],
+    ) -> bool:
+        for goal in request.tool_goals:
+            error = pose_error(targets[goal.link_name], start_poses[goal.link_name])
+            if (
+                error.position_m > float(goal.position_tolerance)
+                or error.orientation_rad > float(goal.orientation_tolerance)
+            ):
+                return True
+        return False
 
     def _trajectory_message(self, result: Any) -> JointTrajectory:
         trajectory = self._backend.interpolated_plan(result)
@@ -372,14 +709,14 @@ class CuroboPlannerNode(Node):
     def _quaternion_error_rad(
         expected: Sequence[float], actual: Sequence[float]
     ) -> float:
-        dot = abs(sum(float(a) * float(b) for a, b in zip(expected, actual)))
-        return 2.0 * math.acos(min(1.0, max(-1.0, dot)))
+        return quaternion_error_rad(expected, actual)
 
     def _validate_pose_endpoint(
         self,
         request: PlanWholeBody.Goal,
         targets: dict[str, list[float]],
         trajectory: JointTrajectory,
+        untracked_tools: set[str] | None = None,
     ) -> None:
         """Reject a successful result whose final FK misses its TCP goals."""
         final_positions = list(trajectory.points[-1].positions)
@@ -392,17 +729,13 @@ class CuroboPlannerNode(Node):
             for goal in request.tool_goals
         }
         for link_name in self._backend.tool_frames:
+            if untracked_tools and link_name in untracked_tools:
+                continue
             target = targets[link_name]
             reached = actual[link_name]
-            position_error = math.sqrt(
-                sum(
-                    (float(reached[index]) - float(target[index])) ** 2
-                    for index in range(3)
-                )
-            )
-            orientation_error = self._quaternion_error_rad(
-                target[3:], reached[3:]
-            )
+            error = pose_error(target, reached)
+            position_error = error.position_m
+            orientation_error = error.orientation_rad
             position_tolerance, orientation_tolerance = requested_tolerances.get(
                 link_name,
                 (self._position_tolerance, self._orientation_tolerance),
@@ -424,19 +757,122 @@ class CuroboPlannerNode(Node):
                     f"(limit {orientation_tolerance:.6f})",
                 )
 
-    def _log_trajectory_summary(self, trajectory: JointTrajectory) -> None:
-        first = trajectory.points[0].positions
-        maximum_joint_delta = max(
-            abs(float(point.positions[index]) - float(first[index]))
-            for point in trajectory.points
-            for index in range(len(first))
-        )
+    def _trajectory_metrics(self, trajectory: JointTrajectory) -> TrajectoryMetrics:
         duration = trajectory.points[-1].time_from_start
         duration_sec = float(duration.sec) + float(duration.nanosec) * 1.0e-9
+        return trajectory_metrics(
+            trajectory.joint_names,
+            [point.positions for point in trajectory.points],
+            duration_sec,
+        )
+
+    def _log_trajectory_summary(self, metrics: TrajectoryMetrics) -> None:
         self.get_logger().info(
-            f"trajectory summary: points={len(trajectory.points)}, "
-            f"duration_sec={duration_sec:.3f}, "
-            f"maximum_joint_delta_rad={maximum_joint_delta:.6f}"
+            f"trajectory summary: points={metrics.point_count}, "
+            f"duration_sec={metrics.duration_sec:.3f}, "
+            f"maximum_joint_travel_rad={metrics.maximum_joint_travel_rad:.6f}"
+        )
+        self.get_logger().info(
+            "trajectory joint motion rad (max_travel/end_delta): "
+            + ", ".join(
+                f"{item.name}={item.maximum_travel_rad:.6f}/{item.endpoint_delta_rad:+.6f}"
+                for item in metrics.joint_motion
+            )
+        )
+
+    def _validate_trajectory_start(
+        self, start: Sequence[float], trajectory: JointTrajectory
+    ) -> None:
+        errors = [
+            abs(float(actual) - float(expected))
+            for actual, expected in zip(trajectory.points[0].positions, start)
+        ]
+        maximum_error = max(errors)
+        self.get_logger().info(
+            f"trajectory start maximum_error_rad={maximum_error:.6f}"
+        )
+        if maximum_error > self._trajectory_start_tolerance:
+            index = errors.index(maximum_error)
+            raise RequestError(
+                PlanWholeBody.Result.TRAJECTORY_INVALID,
+                f"trajectory start differs at {self._ros_joint_names[index]}: "
+                f"error_rad={maximum_error:.6f} "
+                f"(limit {self._trajectory_start_tolerance:.6f})",
+            )
+
+    def _validate_joint_endpoint(
+        self, goal: Sequence[float], trajectory: JointTrajectory
+    ) -> None:
+        errors = [
+            abs(float(actual) - float(expected))
+            for actual, expected in zip(trajectory.points[-1].positions, goal)
+        ]
+        maximum_error = max(errors)
+        self.get_logger().info(
+            f"joint terminal maximum_error_rad={maximum_error:.6f}"
+        )
+        if maximum_error > self._joint_goal_tolerance:
+            index = errors.index(maximum_error)
+            raise RequestError(
+                PlanWholeBody.Result.TRAJECTORY_INVALID,
+                f"trajectory endpoint misses {self._ros_joint_names[index]}: "
+                f"error_rad={maximum_error:.6f} "
+                f"(limit {self._joint_goal_tolerance:.6f})",
+            )
+
+    def _validate_motion(
+        self, metrics: TrajectoryMetrics, motion_required: bool
+    ) -> None:
+        if (
+            motion_required
+            and self._minimum_trajectory_motion > 0.0
+            and metrics.maximum_joint_travel_rad < self._minimum_trajectory_motion
+        ):
+            raise RequestError(
+                PlanWholeBody.Result.TRAJECTORY_INVALID,
+                "CuRobo returned a near-stationary trajectory for a request that "
+                f"requires motion: maximum_joint_travel_rad="
+                f"{metrics.maximum_joint_travel_rad:.6f} "
+                f"(minimum {self._minimum_trajectory_motion:.6f})",
+            )
+
+    def _validate_inactive_arm_motion(
+        self,
+        metrics: TrajectoryMetrics,
+        inactive_joint_names: Sequence[str],
+    ) -> None:
+        by_name = {item.name: item for item in metrics.joint_motion}
+        missing = [name for name in inactive_joint_names if name not in by_name]
+        if missing:
+            raise RequestError(
+                PlanWholeBody.Result.TRAJECTORY_INVALID,
+                f"trajectory is missing inactive-arm joints: {missing}",
+            )
+        maximum = max(by_name[name].maximum_travel_rad for name in inactive_joint_names)
+        self.get_logger().info(
+            f"inactive arm trajectory maximum_delta_rad={maximum:.6f}, "
+            f"limit={self._posture_options.inactive_arm_max_delta_rad:.6f}"
+        )
+        if maximum > self._posture_options.inactive_arm_max_delta_rad:
+            raise RequestError(
+                PlanWholeBody.Result.TRAJECTORY_INVALID,
+                f"inactive arm moves {maximum:.6f} rad; limit is "
+                f"{self._posture_options.inactive_arm_max_delta_rad:.6f} rad",
+            )
+
+    def _log_planner_telemetry(self, telemetry: PlannerTelemetry) -> None:
+        self.get_logger().info(
+            "CuRobo telemetry: "
+            f"attempts={telemetry.attempts}, "
+            f"successful_seeds={telemetry.successful_seeds}, "
+            f"retained_seeds={telemetry.retained_seeds}, "
+            f"trajectory_source={telemetry.trajectory_source}, "
+            f"solve_time_sec={telemetry.solve_time_sec:.6f}, "
+            f"total_time_sec={telemetry.total_time_sec:.6f}, "
+            f"timeopt_time_sec={telemetry.timeopt_time_sec:.6f}, "
+            f"graph_calls={telemetry.graph_calls}, "
+            f"graph_time_sec={telemetry.graph_time_sec:.6f}, "
+            f"graph_success={telemetry.graph_success}"
         )
 
     def _failure(self, goal_handle: Any, code: int, message: str):
@@ -460,6 +896,17 @@ class CuroboPlannerNode(Node):
         started = time.monotonic()
         try:
             request = goal_handle.request
+            goal_type = (
+                "joint_state"
+                if request.goal_type == PlanWholeBody.Goal.GOAL_TYPE_JOINT_STATE
+                else "tool_pose"
+            )
+            self.get_logger().info(
+                f"planning request: request_id={request.request_id!r}, "
+                f"phase_name={request.phase_name!r}, goal_type={goal_type}, "
+                f"use_current_state={request.use_current_state}, "
+                f"requested_max_attempts={request.max_attempts}"
+            )
             goal_handle.publish_feedback(
                 self._feedback(
                     PlanWholeBody.Feedback.STAGE_VALIDATING_REQUEST,
@@ -476,44 +923,110 @@ class CuroboPlannerNode(Node):
             goal_handle.publish_feedback(
                 self._feedback(
                     PlanWholeBody.Feedback.STAGE_PLANNING,
-                    "running CuRobo",
+                    f"running CuRobo with ik_seeds={self._backend.num_ik_seeds}, "
+                    f"trajopt_seeds={self._backend.num_trajopt_seeds}, "
+                    f"max_attempts={attempts}",
                     0.35,
                 )
             )
             pose_targets = None
+            joint_goal = None
+            posture_outcome = None
+            motion_required = False
             if request.goal_type == PlanWholeBody.Goal.GOAL_TYPE_JOINT_STATE:
-                goal = self._ordered_positions(
+                joint_goal = self._ordered_positions(
                     request.goal_joint_state, "goal_joint_state"
                 )
+                requested_delta = self._log_joint_goal(start, joint_goal)
+                motion_required = requested_delta >= self._minimum_trajectory_motion
                 planner_result = self._backend.plan_cspace(
-                    start, goal, max_attempts=attempts
+                    start, joint_goal, max_attempts=attempts
                 )
             else:
-                pose_targets = self._pose_targets(request, start)
-                planner_result = self._backend.plan_pose(
-                    start, pose_targets, max_attempts=attempts
+                pose_targets, start_poses = self._pose_targets(request, start)
+                motion_required = self._pose_request_requires_motion(
+                    request, start_poses, pose_targets
                 )
+                if self._is_posture_aware_request(request):
+                    active_tool = request.tool_goals[0].link_name
+                    self.get_logger().info(
+                        f"planning mode=posture_aware_single_arm, "
+                        f"active_tool={active_tool}, "
+                        f"inactive_tool={request.hold_links[0]}"
+                    )
+                    posture_outcome = self._backend.plan_posture_aware_pose(
+                        start,
+                        pose_targets,
+                        active_tool,
+                        self._posture_options,
+                        max_attempts=attempts,
+                    )
+                    planner_result = posture_outcome.planner_result
+                    log = (
+                        self.get_logger().info
+                        if posture_outcome.diagnostics.succeeded
+                        else self.get_logger().warning
+                    )
+                    log(
+                        "posture-aware IK: "
+                        + posture_outcome.diagnostics.summary()
+                    )
+                    if posture_outcome.used_pose_fallback:
+                        self.get_logger().warning(
+                            "posture-aware c-space connection failed; used "
+                            "active-tool pose-planning fallback"
+                        )
+                else:
+                    self.get_logger().info("planning mode=multi_tool_pose")
+                    planner_result = self._backend.plan_pose(
+                        start, pose_targets, max_attempts=attempts
+                    )
+            telemetry = self._backend.telemetry(planner_result)
+            self._log_planner_telemetry(telemetry)
             if goal_handle.is_cancel_requested:
                 return self._failure(
                     goal_handle, PlanWholeBody.Result.CANCELLED, "request cancelled"
                 )
             if not self._backend.succeeded(planner_result):
+                message = "CuRobo did not find a valid trajectory"
+                if posture_outcome is not None:
+                    message = (
+                        "CuRobo did not find a posture-safe single-arm trajectory; "
+                        + posture_outcome.diagnostics.summary()
+                    )
                 return self._failure(
                     goal_handle,
                     PlanWholeBody.Result.PLANNING_FAILED,
-                    "CuRobo did not find a valid trajectory",
+                    message,
                 )
             goal_handle.publish_feedback(
                 self._feedback(
                     PlanWholeBody.Feedback.STAGE_VALIDATING_TRAJECTORY,
                     "converting and validating trajectory",
                     0.85,
+                    self._backend.last_planning_attempts,
                 )
             )
             trajectory = self._trajectory_message(planner_result)
-            self._log_trajectory_summary(trajectory)
+            metrics = self._trajectory_metrics(trajectory)
+            self._log_trajectory_summary(metrics)
+            self._validate_trajectory_start(start, trajectory)
+            self._validate_motion(metrics, motion_required)
+            if posture_outcome is not None:
+                self._validate_inactive_arm_motion(
+                    metrics, posture_outcome.inactive_joint_names
+                )
             if pose_targets is not None:
-                self._validate_pose_endpoint(request, pose_targets, trajectory)
+                untracked = (
+                    {request.hold_links[0]}
+                    if posture_outcome is not None
+                    else None
+                )
+                self._validate_pose_endpoint(
+                    request, pose_targets, trajectory, untracked
+                )
+            elif joint_goal is not None:
+                self._validate_joint_endpoint(joint_goal, trajectory)
             result = PlanWholeBody.Result()
             result.success = True
             result.error_code = PlanWholeBody.Result.SUCCESS
@@ -526,6 +1039,7 @@ class CuroboPlannerNode(Node):
                     PlanWholeBody.Feedback.STAGE_COMPLETE,
                     "complete",
                     1.0,
+                    self._backend.last_planning_attempts,
                 )
             )
             goal_handle.succeed()

@@ -11,6 +11,9 @@ This package contains the robot model and visualization assets for
 - `launch/display.launch.py`: standalone model visualization
 - `MJCF/Gento_Luna_V3_0_M6SLite_750_D405GA_Gripper.xml`: source model for
   MuJoCo-based workflows
+- `config/world_scene.yml`: shared `base_Link` world geometry; CuRobo uses the
+  cuboid collision projection and MuJoCo additionally uses dynamics/rendering
+  fields
 
 ## Build and visualize
 
@@ -36,6 +39,13 @@ from CAD. Hardware interfaces, `ros2_control`, simulator plugins, and sensor noi
 models should be added only after their real parameters and driver contracts are
 known. The high-detail STL files are currently also used for collision geometry;
 simplified collision meshes are recommended before motion planning or simulation.
+
+The world scene uses full cuboid dimensions in metres and poses in
+`[x, y, z, qw, qx, qy, qz]` order. It currently defines mirrored side tables
+with 1.0 m support surfaces, a front open bin, and two 60 mm test cubes resting
+inside the bin.
+Do not pass this neutral YAML directly to CuRobo: its extra physics fields and
+list-form cuboids are converted by `gento_luna_curobo` at runtime.
 
 The package license still needs to be selected by the project owner in
 `package.xml`; it is intentionally not inferred from the CAD export.

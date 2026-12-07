@@ -7,6 +7,7 @@ from gento_luna_mujoco_sim.model import (
     resolve_joint_bindings,
     set_position_targets,
 )
+from gento_luna_mujoco_sim.scene import load_model_with_scene, load_world_scene
 
 
 MODEL_PATH = (
@@ -16,6 +17,7 @@ MODEL_PATH = (
     / "MJCF"
     / "Gento_Luna_V3_0_M6SLite_750_D405GA_Gripper.xml"
 )
+SCENE_PATH = MODEL_PATH.parents[1] / "config" / "world_scene.yml"
 
 
 def load_model():
@@ -55,3 +57,32 @@ def test_position_targets_are_clamped_and_unknown_joints_are_reported() -> None:
         model.actuator_ctrlrange[binding.actuator_id, 1]
     )
     assert np.isfinite(data.ctrl).all()
+
+
+def test_shared_world_scene_matches_robot_frame_and_support_surfaces() -> None:
+    scene = load_world_scene(SCENE_PATH)
+    by_name = {entry["name"]: entry for entry in scene["cuboid"]}
+    assert scene["frame_id"] == "base_Link"
+    assert len(by_name) == 13
+    for table_name in ("left_table_top", "right_table_top"):
+        table = by_name[table_name]
+        table_top = table["pose"][2] + table["dims"][2] * 0.5
+        assert table_top == pytest.approx(1.0)
+    for cube_name in ("target_cube", "target_cube_01"):
+        cube = by_name[cube_name]
+        bin_bottom = by_name["bin_bottom"]
+        cube_bottom = cube["pose"][2] - cube["dims"][2] * 0.5
+        bin_floor_top = (
+            bin_bottom["pose"][2] + bin_bottom["dims"][2] * 0.5
+        )
+        assert cube_bottom == pytest.approx(bin_floor_top)
+
+
+def test_scene_is_composed_into_mujoco_model() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    model = load_model_with_scene(mujoco, MODEL_PATH, SCENE_PATH)
+    assert model.opt.timestep == pytest.approx(0.002)
+    for name in ("left_table_top", "right_table_top", "bin_bottom", "bin_left"):
+        assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name) >= 0
+    for name in ("target_cube", "target_cube_01"):
+        assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name) >= 0
