@@ -34,6 +34,10 @@ def generate_launch_description() -> LaunchDescription:
     joint_commands_topic = LaunchConfiguration("joint_commands_topic")
     clock_topic = LaunchConfiguration("clock_topic")
     reset_service = LaunchConfiguration("reset_service")
+    object_states_topic = LaunchConfiguration("object_states_topic")
+    simulated_attachment_service = LaunchConfiguration(
+        "simulated_attachment_service"
+    )
 
     return LaunchDescription(
         [
@@ -74,6 +78,13 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument(
                 "reset_service", default_value="reset_simulation"
             ),
+            DeclareLaunchArgument(
+                "object_states_topic", default_value="scene/object_states"
+            ),
+            DeclareLaunchArgument(
+                "simulated_attachment_service",
+                default_value="set_simulated_attachment",
+            ),
             Node(
                 package="gento_luna_mujoco_sim",
                 executable="mujoco_sim_node",
@@ -95,6 +106,11 @@ def generate_launch_description() -> LaunchDescription:
                     ("joint_commands", joint_commands_topic),
                     ("clock", clock_topic),
                     ("reset_simulation", reset_service),
+                    ("scene/object_states", object_states_topic),
+                    (
+                        "set_simulated_attachment",
+                        simulated_attachment_service,
+                    ),
                 ],
             ),
         ]

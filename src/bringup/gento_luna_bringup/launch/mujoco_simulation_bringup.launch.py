@@ -49,6 +49,11 @@ def generate_launch_description() -> LaunchDescription:
     planning_action = LaunchConfiguration("planning_action")
     trajectory_action = LaunchConfiguration("trajectory_action")
     reset_service = LaunchConfiguration("reset_service")
+    object_states_topic = LaunchConfiguration("object_states_topic")
+    attachment_service = LaunchConfiguration("attachment_service")
+    simulated_attachment_service = LaunchConfiguration(
+        "simulated_attachment_service"
+    )
 
     mujoco_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -64,6 +69,8 @@ def generate_launch_description() -> LaunchDescription:
             "joint_commands_topic": joint_commands_topic,
             "clock_topic": "/clock",
             "reset_service": reset_service,
+            "object_states_topic": object_states_topic,
+            "simulated_attachment_service": simulated_attachment_service,
         }.items(),
     )
     planner_launch = IncludeLaunchDescription(
@@ -76,6 +83,8 @@ def generate_launch_description() -> LaunchDescription:
             "world_config": world_config,
             "joint_states_topic": joint_states_topic,
             "planning_action": planning_action,
+            "object_states_topic": object_states_topic,
+            "attachment_service": attachment_service,
             "use_sim_time": use_sim_time,
         }.items(),
     )
@@ -140,6 +149,16 @@ def generate_launch_description() -> LaunchDescription:
                 "trajectory_action", default_value="follow_joint_trajectory"
             ),
             DeclareLaunchArgument("reset_service", default_value="reset_simulation"),
+            DeclareLaunchArgument(
+                "object_states_topic", default_value="scene/object_states"
+            ),
+            DeclareLaunchArgument(
+                "attachment_service", default_value="update_object_attachment"
+            ),
+            DeclareLaunchArgument(
+                "simulated_attachment_service",
+                default_value="set_simulated_attachment",
+            ),
             mujoco_launch,
             Node(
                 package="robot_state_publisher",

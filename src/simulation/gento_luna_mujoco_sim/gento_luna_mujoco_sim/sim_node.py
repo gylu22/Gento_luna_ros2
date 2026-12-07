@@ -10,6 +10,7 @@ from typing import Sequence
 from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Time
 from gento_luna_interfaces.msg import SceneObjectState, SceneObjectStateArray
+from gento_luna_interfaces.srv import UpdateObjectAttachment
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -18,6 +19,7 @@ from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
 from .model import resolve_joint_bindings, set_position_targets
+from .object_attachment import compose_pose, relative_pose
 from .scene import load_model_with_scene, load_world_scene
 
 
@@ -78,6 +80,15 @@ class MujocoSimNode(Node):
             raise RuntimeError(
                 f"dynamic scene bodies missing from MuJoCo model: {missing_objects}"
             )
+        self._object_free_joints = {
+            name: mujoco.mj_name2id(
+                self._model, mujoco.mjtObj.mjOBJ_JOINT, f"{name}_free"
+            )
+            for name in self._dynamic_objects
+        }
+        self._simulated_attachments: dict[
+            str, tuple[int, list[float], list[float]]
+        ] = {}
         self._bindings = resolve_joint_bindings(mujoco, self._model)
         self._bindings_by_name = {binding.name: binding for binding in self._bindings}
         self._actuated = tuple(
@@ -114,6 +125,11 @@ class MujocoSimNode(Node):
         self._reset_service = self.create_service(
             Trigger, "reset_simulation", self._reset_callback
         )
+        self._attachment_service = self.create_service(
+            UpdateObjectAttachment,
+            "set_simulated_attachment",
+            self._attachment_callback,
+        )
 
         publish_rate_hz = float(self.get_parameter("publish_rate_hz").value)
         realtime_factor = float(self.get_parameter("realtime_factor").value)
@@ -126,6 +142,7 @@ class MujocoSimNode(Node):
         )
         self._last_command_time: float | None = None
         self._command_timed_out = False
+        self._simulated_attachments.clear()
         self._viewer = self._create_viewer()
         self._timer = self.create_timer(1.0 / publish_rate_hz, self._update)
         self.get_logger().info(
@@ -178,9 +195,82 @@ class MujocoSimNode(Node):
         self._mujoco.mj_forward(self._model, self._data)
         self._last_command_time = None
         self._command_timed_out = False
+        self._simulated_attachments.clear()
         response.success = True
         response.message = "MuJoCo state reset"
         return response
+
+    def _attachment_callback(self, request, response):
+        object_name = request.object_name.strip()
+        link_name = request.link_name.strip()
+        if object_name not in self._dynamic_objects:
+            response.success = False
+            response.message = f"unknown dynamic object {object_name!r}"
+            return response
+        operation = int(request.operation)
+        if operation == UpdateObjectAttachment.Request.ATTACH:
+            body_id = self._mujoco.mj_name2id(
+                self._model,
+                self._mujoco.mjtObj.mjOBJ_BODY,
+                link_name,
+            )
+            if body_id < 0 or link_name not in (
+                "Arm_L_Finger_TCP",
+                "Arm_R_Finger_TCP",
+            ):
+                response.success = False
+                response.message = "link_name must be a Finger TCP"
+                return response
+            object_id = self._dynamic_objects[object_name]
+            relative_position, relative_quaternion = relative_pose(
+                self._data.xpos[body_id],
+                self._data.xquat[body_id],
+                self._data.xpos[object_id],
+                self._data.xquat[object_id],
+            )
+            self._simulated_attachments[object_name] = (
+                body_id,
+                relative_position,
+                relative_quaternion,
+            )
+            response.success = True
+            response.message = f"attached {object_name!r} in MuJoCo"
+        elif operation == UpdateObjectAttachment.Request.DETACH:
+            if object_name not in self._simulated_attachments:
+                response.success = False
+                response.message = f"{object_name!r} is not attached"
+                return response
+            del self._simulated_attachments[object_name]
+            response.success = True
+            response.message = f"detached {object_name!r} in MuJoCo"
+        elif operation in (
+            UpdateObjectAttachment.Request.PREPARE_GRASP,
+            UpdateObjectAttachment.Request.RESTORE,
+        ):
+            response.success = True
+            response.message = "MuJoCo scene requires no prepare/restore operation"
+        else:
+            response.success = False
+            response.message = f"unsupported operation {operation}"
+        return response
+
+    def _apply_simulated_attachments(self) -> None:
+        for object_name, attachment in self._simulated_attachments.items():
+            body_id, relative_position, relative_quaternion = attachment
+            position, quaternion = compose_pose(
+                self._data.xpos[body_id],
+                self._data.xquat[body_id],
+                relative_position,
+                relative_quaternion,
+            )
+            joint_id = self._object_free_joints[object_name]
+            qpos_address = int(self._model.jnt_qposadr[joint_id])
+            dof_address = int(self._model.jnt_dofadr[joint_id])
+            self._data.qpos[qpos_address:qpos_address + 3] = position
+            self._data.qpos[qpos_address + 3:qpos_address + 7] = quaternion
+            self._data.qvel[dof_address:dof_address + 6] = 0.0
+        if self._simulated_attachments:
+            self._mujoco.mj_forward(self._model, self._data)
 
     def _update(self) -> None:
         if (
@@ -196,6 +286,7 @@ class MujocoSimNode(Node):
         self._step_accumulator -= step_count
         for _ in range(step_count):
             self._mujoco.mj_step(self._model, self._data)
+            self._apply_simulated_attachments()
         self._publish_state()
         if self._viewer is not None:
             if self._viewer.is_running():

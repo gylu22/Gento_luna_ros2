@@ -29,6 +29,12 @@ actions, and services are relative and share the optional `namespace`; only
 `/clock` remains global. `world_config` is passed to both MuJoCo and CuRobo so
 they start from the same scene geometry.
 
+MuJoCo publishes dynamic object poses on `scene/object_states`. Planning-side
+collision attachment uses `update_object_attachment`, while MuJoCo physical
+attachment uses `set_simulated_attachment`; a task coordinator must call both
+services around a grasp. All three names are launch arguments and remain
+relative for namespace support.
+
 Do not include `gento_luna_description/display.launch.py` in this stack: that
 display launch also creates a joint-state publisher, which would conflict with
 MuJoCo.
