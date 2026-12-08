@@ -65,16 +65,17 @@ Finger-TCP forward kinematics before reporting success.
 
 `plan_cartesian_path` excludes the measured start pose from its waypoint list.
 It tracks the requested Finger TCP through one to
-`maximum_cartesian_waypoints` poses and automatically holds the other Finger
-TCP at its start pose. `cartesian_outer_iterations` limits the initial
-solve/check passes. Path and final tolerances are separate, and the inactive
-arm joint-motion guard remains active.
+`maximum_cartesian_waypoints` poses. The other Finger TCP is untracked, so its
+arm may move for collision avoidance while still participating in whole-robot
+collision checking. `cartesian_outer_iterations` limits the initial
+solve/check passes, and path and final tolerances are separate.
 
 `plan_grasp_motion` accepts up to `maximum_grasp_candidates` poses for one
 Finger TCP. CuRobo ranks reachable IK candidates against the measured start,
 plans a collision-checked approach, and then plans the constrained insertion.
 Only the selected side's configured finger links are allowed to contact during
-selection and insertion. The result intentionally has no lift trajectory: the
+selection and insertion. The other Finger TCP is likewise untracked rather
+than fixed at its start pose. The result intentionally has no lift trajectory: the
 caller must execute both phases, close/attach the object in MuJoCo and CuRobo,
 then request a payload-aware lift through `plan_cartesian_path`.
 

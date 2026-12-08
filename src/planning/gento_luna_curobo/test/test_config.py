@@ -65,6 +65,7 @@ def test_world_scene_is_converted_to_curobo_schema():
     assert set(scene) == {"cuboid"}
     assert len(scene["cuboid"]) == 13
     assert scene["cuboid"]["target_cube"]["dims"] == [0.06, 0.06, 0.06]
+    assert scene["cuboid"]["target_cube"]["pose"][:3] == [0.80, 0.20, 0.73]
     assert set(scene["cuboid"]["left_table_top"]) == {"dims", "pose"}
     assert scene["cuboid"]["bin_left"]["pose"][3:] == [1.0, 0.0, 0.0, 0.0]
 

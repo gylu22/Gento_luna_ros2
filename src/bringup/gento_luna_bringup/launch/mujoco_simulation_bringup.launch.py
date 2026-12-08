@@ -24,6 +24,9 @@ def generate_launch_description() -> LaunchDescription:
     executor_share = Path(
         get_package_share_directory("gento_luna_trajectory_executor")
     )
+    manipulation_share = Path(
+        get_package_share_directory("gento_luna_manipulation")
+    )
 
     default_model = (
         description_share
@@ -50,6 +53,7 @@ def generate_launch_description() -> LaunchDescription:
     cartesian_planning_action = LaunchConfiguration("cartesian_planning_action")
     grasp_planning_action = LaunchConfiguration("grasp_planning_action")
     trajectory_action = LaunchConfiguration("trajectory_action")
+    grasp_action = LaunchConfiguration("grasp_action")
     reset_service = LaunchConfiguration("reset_service")
     object_states_topic = LaunchConfiguration("object_states_topic")
     attachment_service = LaunchConfiguration("attachment_service")
@@ -105,6 +109,21 @@ def generate_launch_description() -> LaunchDescription:
             "use_sim_time": use_sim_time,
         }.items(),
     )
+    manipulation_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(manipulation_share / "launch" / "grasp_simulation.launch.py")
+        ),
+        launch_arguments={
+            "namespace": namespace,
+            "use_sim_time": use_sim_time,
+            "grasp_action": grasp_action,
+            "grasp_planning_action": grasp_planning_action,
+            "cartesian_planning_action": cartesian_planning_action,
+            "trajectory_action": trajectory_action,
+            "planner_attachment_service": attachment_service,
+            "simulated_attachment_service": simulated_attachment_service,
+        }.items(),
+    )
 
     return LaunchDescription(
         [
@@ -158,6 +177,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument(
                 "trajectory_action", default_value="follow_joint_trajectory"
             ),
+            DeclareLaunchArgument("grasp_action", default_value="grasp_object"),
             DeclareLaunchArgument("reset_service", default_value="reset_simulation"),
             DeclareLaunchArgument(
                 "object_states_topic", default_value="scene/object_states"
@@ -188,6 +208,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             planner_launch,
             executor_launch,
+            manipulation_launch,
             Node(
                 package="rviz2",
                 executable="rviz2",

@@ -1,6 +1,6 @@
 schema_version: 2
 frame_id: base_Link
-revision: 4
+revision: 5
 representation: base_frame_axis_aligned_bounding_boxes
 
 physics:
@@ -96,11 +96,13 @@ cuboid:
     pose: [1.565, -0.46, 0.925, 1.0, 0.0, 0.0, 0.0]
     friction: [0.9, 0.02, 0.002]
 
-  # Dynamic objects rest on the bin floor (top surface z=0.70 m).
+  # Dynamic objects rest on the bin floor (top surface z=0.70 m). The left
+  # test cube is closer to the robot than in the migrated wheel-robot scene so
+  # the Gento Luna can complete a single-arm grasp without base translation.
   - name: target_cube
     body_type: dynamic
     dims: [0.06, 0.06, 0.06]
-    pose: [1.05, 0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
+    pose: [0.80, 0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
     mass: 0.20
     friction: [1.2, 0.02, 0.002]
   - name: target_cube_01

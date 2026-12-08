@@ -13,6 +13,7 @@
   <exec_depend>gento_luna_curobo</exec_depend>
   <exec_depend>gento_luna_description</exec_depend>
   <exec_depend>gento_luna_mujoco_sim</exec_depend>
+  <exec_depend>gento_luna_manipulation</exec_depend>
   <exec_depend>gento_luna_trajectory_executor</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>

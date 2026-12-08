@@ -1,0 +1,57 @@
+# Simulation grasp transaction: plan, execute, attach, and lift one object.
+uint8 AXIS_X=0
+uint8 AXIS_Y=1
+uint8 AXIS_Z=2
+
+string object_name
+string tool_frame
+geometry_msgs/PoseStamped[] grasp_candidates
+uint8 approach_axis
+float64 approach_offset_m
+bool approach_in_tool_frame
+float64 grasp_path_position_tolerance
+float64 grasp_path_orientation_tolerance
+
+# Lift offset is expressed in base_Link. A typical pick uses [0, 0, +z].
+geometry_msgs/Vector3 lift_offset
+float64 lift_path_position_tolerance
+float64 lift_path_orientation_tolerance
+float64 lift_final_position_tolerance
+float64 lift_final_orientation_tolerance
+string request_id
+---
+uint16 SUCCESS=0
+uint16 INVALID_REQUEST=1
+uint16 DEPENDENCY_UNAVAILABLE=2
+uint16 SCENE_PREPARATION_FAILED=3
+uint16 GRASP_PLANNING_FAILED=4
+uint16 TRAJECTORY_EXECUTION_FAILED=5
+uint16 SIMULATION_ATTACHMENT_FAILED=6
+uint16 PLANNER_ATTACHMENT_FAILED=7
+uint16 LIFT_PLANNING_FAILED=8
+uint16 CANCELLED=9
+uint16 BUSY=10
+uint16 INTERNAL_ERROR=255
+
+bool success
+uint16 error_code
+string message
+uint32 selected_candidate_index
+geometry_msgs/PoseStamped selected_grasp_pose
+bool object_attached
+---
+uint8 PHASE_VALIDATING=0
+uint8 PHASE_PLANNING_GRASP=1
+uint8 PHASE_EXECUTING_APPROACH=2
+uint8 PHASE_EXECUTING_INSERTION=3
+uint8 PHASE_ATTACHING_SIMULATION=4
+uint8 PHASE_ATTACHING_PLANNER=5
+uint8 PHASE_PLANNING_LIFT=6
+uint8 PHASE_EXECUTING_LIFT=7
+uint8 PHASE_COMPLETE=8
+
+uint8 phase
+string phase_name
+string message
+float32 progress
+bool object_attached

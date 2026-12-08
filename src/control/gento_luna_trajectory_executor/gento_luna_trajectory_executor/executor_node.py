@@ -135,7 +135,9 @@ class TrajectoryExecutorNode(Node):
                 self._model.names,
                 "joint_states",
             )
-            self._validate_positions(positions, "joint_states")
+            # Allow small MuJoCo soft-limit compliance in measured joint states;
+            # commanded trajectory points still enforce strict URDF limits.
+            self._validate_positions(positions, "joint_states", limit_margin=0.05)
         except ValueError as exc:
             self.get_logger().warning(
                 f"ignoring invalid MuJoCo joint state: {exc}",
@@ -274,10 +276,16 @@ class TrajectoryExecutorNode(Node):
                 f"point {point_index} {label} contains NaN or Inf",
             )
 
-    def _validate_positions(self, positions: Sequence[float], label: str) -> None:
+    def _validate_positions(
+        self,
+        positions: Sequence[float],
+        label: str,
+        *,
+        limit_margin: float = 1.0e-6,
+    ) -> None:
         for name, value in zip(self._model.names, positions):
             limit = self._model.limits[name]
-            if value < limit.lower - 1.0e-6 or value > limit.upper + 1.0e-6:
+            if value < limit.lower - limit_margin or value > limit.upper + limit_margin:
                 raise ValueError(
                     f"{label}: {name}={value:.6f} outside "
                     f"[{limit.lower:.6f}, {limit.upper:.6f}]"

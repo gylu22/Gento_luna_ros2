@@ -24,7 +24,7 @@
     attachment_lock_timeout_sec: 0.5
     use_cuda_graph: true
     warmup: true
-    warmup_iterations: 5
+    warmup_iterations: 1
     maximum_cartesian_waypoints: 72
     cartesian_outer_iterations: 4
     maximum_grasp_candidates: 16

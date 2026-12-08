@@ -35,7 +35,7 @@ from .planner_diagnostics import (
     quaternion_error_rad,
     trajectory_metrics,
 )
-from .posture_aware_ik import PostureAwareOptions, joint_groups_for_active_tool
+from .posture_aware_ik import PostureAwareOptions
 
 
 class RequestError(ValueError):
@@ -177,7 +177,10 @@ class CuroboPlannerNode(Node):
                 self.get_parameter("maximum_grasp_candidates").value
             ),
         )
-        self.get_logger().info("creating persistent CuRobo v2 MotionPlanner")
+        self.get_logger().info(
+            "initializing persistent CuRobo v2 MotionPlanner; planning Action "
+            "servers remain unavailable until CUDA warmup completes"
+        )
         self._backend = CuroboBackend(robot_config, world_config, options)
         if self._posture_options.candidate_count > self._backend.num_ik_seeds:
             effective_seeds = self._backend.num_ik_seeds
@@ -215,6 +218,7 @@ class CuroboPlannerNode(Node):
             iterations = int(self.get_parameter("warmup_iterations").value)
             self.get_logger().info(f"warming up CuRobo ({iterations} iterations)")
             self._backend.warmup(enable_graph=True, iterations=iterations)
+            self.get_logger().info("CuRobo CUDA warmup complete")
 
         self._state_lock = threading.Lock()
         self._planning_lock = threading.Lock()
@@ -596,7 +600,9 @@ class CuroboPlannerNode(Node):
                 PlanWholeBody.Result.START_STATE_STALE,
                 f"latest complete joint state is {age:.3f}s old",
             )
-        return positions
+        # Clamp tiny simulator soft-limit overshoots so CuRobo's start-state
+        # limit validation does not reject a valid measured robot state.
+        return self._backend.clamp_positions(positions)
 
     @staticmethod
     def _feedback(
@@ -1173,6 +1179,32 @@ class CuroboPlannerNode(Node):
             goal_handle.abort()
         return result
 
+    @staticmethod
+    def _optional_result_success(value: Any) -> str:
+        """Return true/false/unavailable for a CuRobo result or tensor."""
+        if value is None:
+            return "unavailable"
+        success = getattr(value, "success", value)
+        try:
+            return str(bool(success.any().item())).lower()
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return "unavailable"
+
+    def _grasp_phase_diagnostics(self, planner_result: Any) -> str:
+        goalset = getattr(planner_result, "goalset_result", None)
+        approach = getattr(planner_result, "approach_success", None)
+        insertion = getattr(planner_result, "grasp_success", None)
+        return (
+            f"goalset_ik_success={self._optional_result_success(goalset)}, "
+            f"approach_trajopt_success="
+            f"{self._optional_result_success(approach)}, "
+            f"insertion_trajopt_success="
+            f"{self._optional_result_success(insertion)}, "
+            f"attempts={self._backend.last_planning_attempts}, "
+            f"ik_seeds={self._backend.num_ik_seeds}, "
+            f"trajopt_seeds={self._backend.num_trajopt_seeds}"
+        )
+
     def _execute_grasp(self, goal_handle: Any):
         if not self._planning_lock.acquire(blocking=False):
             return self._grasp_failure(
@@ -1187,7 +1219,9 @@ class CuroboPlannerNode(Node):
                 f"grasp planning request: request_id={request.request_id!r}, "
                 f"tool_frame={request.tool_frame!r}, "
                 f"candidates={len(request.grasp_candidates)}, "
-                f"use_current_state={request.use_current_state}"
+                f"use_current_state={request.use_current_state}, "
+                f"ik_seeds={self._backend.num_ik_seeds}, "
+                f"trajopt_seeds={self._backend.num_trajopt_seeds}"
             )
             goal_handle.publish_feedback(
                 self._grasp_feedback(
@@ -1209,7 +1243,9 @@ class CuroboPlannerNode(Node):
             goal_handle.publish_feedback(
                 self._grasp_feedback(
                     PlanGraspMotion.Feedback.STAGE_SELECTING_GRASP,
-                    "selecting grasp and planning approach plus insertion",
+                    "running goalset IK, then approach and insertion TrajOpt; "
+                    f"ik_seeds={self._backend.num_ik_seeds}, "
+                    f"trajopt_seeds={self._backend.num_trajopt_seeds}",
                     0.3,
                 )
             )
@@ -1225,6 +1261,8 @@ class CuroboPlannerNode(Node):
                     request.tool_frame
                 ],
             )
+            diagnostics = self._grasp_phase_diagnostics(planner_result)
+            self.get_logger().info(f"grasp solver diagnostics: {diagnostics}")
             if goal_handle.is_cancel_requested:
                 return self._grasp_failure(
                     goal_handle,
@@ -1236,6 +1274,8 @@ class CuroboPlannerNode(Node):
                 message = "CuRobo did not find a valid grasp motion"
                 if status:
                     message = f"{message}: {status}"
+                message = f"{message}; {diagnostics}"
+                self.get_logger().error(message)
                 return self._grasp_failure(
                     goal_handle,
                     PlanGraspMotion.Result.PLANNING_FAILED,
@@ -1277,18 +1317,6 @@ class CuroboPlannerNode(Node):
                 insertion,
             )
             self._validate_motion(insertion_metrics, True)
-            groups = joint_groups_for_active_tool(
-                self._backend.joint_names, request.tool_frame
-            )
-            inactive_names = [
-                self._ros_joint_names[index] for index in groups.inactive_arm
-            ]
-            self._validate_inactive_arm_motion(
-                approach_metrics, inactive_names
-            )
-            self._validate_inactive_arm_motion(
-                insertion_metrics, inactive_names
-            )
             self._validate_cartesian_endpoint(
                 request.tool_frame,
                 candidates[selected],
@@ -1445,13 +1473,6 @@ class CuroboPlannerNode(Node):
             self._log_trajectory_summary(metrics)
             self._validate_trajectory_start(start, trajectory)
             self._validate_motion(metrics, motion_required)
-            groups = joint_groups_for_active_tool(
-                self._backend.joint_names, request.tool_frame
-            )
-            self._validate_inactive_arm_motion(
-                metrics,
-                [self._ros_joint_names[index] for index in groups.inactive_arm],
-            )
             self._validate_cartesian_endpoint(
                 request.tool_frame,
                 waypoints[-1],

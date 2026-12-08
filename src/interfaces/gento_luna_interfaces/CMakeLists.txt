@@ -17,6 +17,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "action/PlanCartesianPath.action"
   "action/PlanGraspMotion.action"
   "action/PlanWholeBody.action"
+  "action/GraspObject.action"
   DEPENDENCIES
     builtin_interfaces
     geometry_msgs

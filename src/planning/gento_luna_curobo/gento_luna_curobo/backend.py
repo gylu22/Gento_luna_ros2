@@ -96,7 +96,12 @@ def grasp_candidate_rows(
     active_tool: str,
     candidates_wxyz: Sequence[Sequence[float]],
 ) -> tuple[list[list[list[float]]], list[list[list[float]]]]:
-    """Build one goalset while holding inactive tools at their start poses."""
+    """Build a padded multi-tool goalset for one active tool.
+
+    CuRobo requires every configured tool in the tensor. The inactive row uses
+    its measured pose, but its pose criterion is disabled while planning so
+    that arm remains collision-checked and otherwise free to move.
+    """
     if active_tool not in tool_frames:
         raise ValueError(
             f"active tool must be one of {list(tool_frames)}; "
@@ -213,6 +218,20 @@ class CuroboBackend:
     def default_positions(self) -> list[float]:
         return self._planner.default_joint_state.position.reshape(-1).detach().cpu().tolist()
 
+    def clamp_positions(
+        self, positions: Sequence[float], *, epsilon: float = 1.0e-5
+    ) -> list[float]:
+        """Clamp joint positions into CuRobo's active joint position limits."""
+        limits = self._planner.kinematics.get_joint_limits().position
+        lowers = limits[0].reshape(-1).detach().cpu().tolist()
+        uppers = limits[1].reshape(-1).detach().cpu().tolist()
+        clamped: list[float] = []
+        for value, lower, upper in zip(positions, lowers, uppers):
+            lo = lower + epsilon if upper - lower > 2.0 * epsilon else lower
+            hi = upper - epsilon if upper - lower > 2.0 * epsilon else upper
+            clamped.append(min(max(float(value), lo), hi))
+        return clamped
+
     @property
     def last_planning_attempts(self) -> int:
         return int(self._planner.last_planning_attempts)
@@ -290,7 +309,10 @@ class CuroboBackend:
             ]
         )
         centers = object_in_tcp.transform_points(centers).reshape(8, 3)
-        radius = 0.25 * math.sqrt(sum(float(value) ** 2 for value in dims))
+        # Use inscribed octant spheres (with 1 mm clearance) so a grasped
+        # cuboid resting on a support surface does not bulge into it at lift
+        # start.
+        radius = max(1.0e-3, 0.25 * min(float(value) for value in dims) - 1.0e-3)
         spheres = torch.cat(
             [centers, device_cfg.to_device([[radius]]).repeat(8, 1)], dim=-1
         )
@@ -368,7 +390,7 @@ class CuroboBackend:
         active_tool: str,
         waypoints_wxyz: Sequence[Sequence[float]],
     ):
-        """Build a whole-robot waypoint goal while holding the inactive TCP."""
+        """Build a padded waypoint goal for one active Finger TCP."""
         start_poses = self.compute_tool_poses(start_positions)
         position_rows, quaternion_rows = waypoint_target_rows(
             self.tool_frames,
@@ -664,7 +686,12 @@ class CuroboBackend:
         track_orientation: bool = True,
         outer_iterations: int = 4,
     ):
-        """Plan an ordered Cartesian path while holding the other Finger TCP."""
+        """Plan waypoints while holding the inactive Finger TCP at its start pose.
+
+        CuRobo validates terminal IK with ``final_tolerance`` on every tool
+        frame, so the inactive tool must stay tracked; leaving it untracked
+        lets IK move that arm and rejects every terminal seed.
+        """
         goal = self._make_waypoint_goal(
             start_positions, active_tool, waypoints_wxyz
         )
@@ -691,23 +718,91 @@ class CuroboBackend:
         path_tolerance: tuple[float, float],
         disable_collision_links: Sequence[str],
     ):
-        """Plan grasp selection, approach, and insertion without lift."""
+        """Plan a grasp with the inactive Finger TCP left untracked.
+
+        CuRobo's built-in insertion phase reuses the padded goalset row of the
+        inactive tool (its pose at the request start). Because the inactive
+        arm is free to move during the approach, that row no longer matches the
+        arm's pose at the approach end, so the linear insertion reference for
+        the inactive tool becomes an unintended sweep and the phase fails.
+        CuRobo therefore only selects the grasp and plans the approach; the
+        insertion is planned here from the approach end, holding the inactive
+        tool at its approach-end pose.
+        """
         goal = self._make_grasp_goal(
             start_positions,
             active_tool,
             candidates_wxyz,
         )
-        return self._planner.plan_grasp(
-            goal,
-            self.make_joint_state(start_positions),
-            grasp_approach_axis=approach_axis,
-            grasp_approach_offset=approach_offset_m,
-            grasp_approach_in_tool_frame=approach_in_tool_frame,
-            plan_approach_to_grasp=True,
-            plan_grasp_to_lift=False,
-            disable_collision_links=list(disable_collision_links),
-            grasp_path_tolerance=path_tolerance,
+        groups = joint_groups_for_active_tool(self.joint_names, active_tool)
+        contact_links = list(disable_collision_links)
+        self._set_tool_pose_tracking(groups.inactive_tool, enabled=False)
+        try:
+            result = self._planner.plan_grasp(
+                goal,
+                self.make_joint_state(start_positions),
+                grasp_approach_axis=approach_axis,
+                grasp_approach_offset=approach_offset_m,
+                grasp_approach_in_tool_frame=approach_in_tool_frame,
+                plan_approach_to_grasp=False,
+                plan_grasp_to_lift=False,
+                disable_collision_links=contact_links,
+                grasp_path_tolerance=path_tolerance,
+            )
+        finally:
+            self._set_tool_pose_tracking(groups.inactive_tool, enabled=True)
+        if result is None or not bool(result.approach_success.any().item()):
+            return result
+
+        # The approach already succeeded; insertion must succeed too.
+        result.success[:] = False
+        result.grasp_success[:] = False
+        approach_end = self._approach_end_positions(result)
+        selected = int(result.goalset_index.reshape(-1)[0].item())
+        trajopt_cfg = self._planner.trajopt_solver.config
+        final_tolerance = (
+            float(getattr(trajopt_cfg, "position_tolerance", self._position_tolerance)),
+            float(
+                getattr(trajopt_cfg, "orientation_tolerance", self._orientation_tolerance)
+            ),
         )
+        self._planner.disable_link_collision(contact_links)
+        try:
+            insertion = self.plan_pose_waypoints(
+                approach_end,
+                active_tool,
+                [list(candidates_wxyz[selected])],
+                path_tolerance=path_tolerance,
+                final_tolerance=final_tolerance,
+                max_attempts=5,
+                finetune_attempts=0,
+                track_orientation=True,
+                outer_iterations=1,
+            )
+        finally:
+            self._planner.enable_link_collision(contact_links)
+        if insertion is None or not bool(insertion.success.any().item()):
+            result.status = "Planning to grasp pose failed."
+            return result
+        result.grasp_trajectory = insertion.js_solution.clone()
+        result.grasp_trajectory_dt = result.grasp_trajectory.dt
+        result.grasp_interpolated_trajectory = (
+            insertion.interpolated_trajectory.clone()
+        )
+        result.grasp_interpolated_last_tstep = (
+            insertion.interpolated_last_tstep.clone()
+        )
+        result.grasp_success = insertion.success.clone()
+        result.success = insertion.success.clone()
+        result.status = "Planning to grasp pose succeeded."
+        return result
+
+    def _approach_end_positions(self, result: Any) -> list[float]:
+        """Return the approach endpoint in planner active-joint order."""
+        trajectory = result.approach_trajectory
+        names = list(trajectory.joint_names)
+        last = trajectory.position.reshape(-1, len(names))[-1].detach().cpu().tolist()
+        return [last[names.index(name)] for name in self.joint_names]
 
     @staticmethod
     def grasp_phase_plans(result: Any) -> tuple[Any, Any]:

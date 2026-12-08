@@ -15,6 +15,12 @@ driver packages.
 - `ToolPoseGoal.msg`: a target pose and tolerances for one configured Finger TCP.
 - `PlanWholeBody.action`: requests a joint-space or Finger-TCP plan and returns a
   `trajectory_msgs/JointTrajectory`; it does not execute the trajectory.
+- `PlanCartesianPath.action`: plans ordered Cartesian waypoints for one Finger
+  TCP without executing them.
+- `PlanGraspMotion.action`: selects a grasp candidate and returns separate
+  approach and insertion trajectories.
+- `GraspObject.action`: coordinates the simulation grasp transaction, including
+  planning, execution, attachment, and payload-aware lift.
 - `SceneObjectStateArray.msg`: named dynamic-object poses shared by MuJoCo and
   the planner.
 - `UpdateObjectAttachment.srv`: atomically prepares, attaches, detaches, or

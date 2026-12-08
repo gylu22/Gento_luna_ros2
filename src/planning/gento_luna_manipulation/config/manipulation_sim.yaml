@@ -1,0 +1,7 @@
+/**:
+  ros__parameters:
+    # CuRobo creates its Action servers only after CUDA initialization/warmup.
+    dependency_timeout_sec: 60.0
+    planning_timeout_sec: 90.0
+    execution_timeout_sec: 180.0
+    service_timeout_sec: 5.0
