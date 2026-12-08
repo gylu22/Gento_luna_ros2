@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from gento_luna_mujoco_sim.model import (
+    apply_initial_joint_positions,
     resolve_joint_bindings,
     set_position_targets,
 )
@@ -86,3 +87,23 @@ def test_scene_is_composed_into_mujoco_model() -> None:
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name) >= 0
     for name in ("target_cube", "target_cube_01"):
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name) >= 0
+
+
+def test_apply_initial_joint_positions_sets_qpos_and_validates() -> None:
+    mujoco, model, data = load_model()
+    bindings = resolve_joint_bindings(mujoco, model)
+    by_name = {binding.name: binding for binding in bindings}
+    names = [
+        "Joint1_L", "Joint2_L", "Joint3_L", "Joint4_L",
+        "Joint1_R", "Joint2_R", "Joint3_R", "Joint4_R",
+    ]
+    positions = [-0.963, 1.546, 1.616, -2.047, -2.105, -1.443, 1.551, -2.064]
+    apply_initial_joint_positions(model, data, by_name, names, positions)
+    mujoco.mj_forward(model, data)
+    for name, expected in zip(names, positions):
+        assert data.qpos[by_name[name].qpos_address] == pytest.approx(expected)
+        assert data.qvel[by_name[name].dof_address] == pytest.approx(0.0)
+    with pytest.raises(ValueError, match="unknown initial joint"):
+        apply_initial_joint_positions(model, data, by_name, ["bad_joint"], [0.0])
+    with pytest.raises(ValueError, match="outside"):
+        apply_initial_joint_positions(model, data, by_name, ["Joint1_L"], [100.0])

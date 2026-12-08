@@ -16,3 +16,22 @@
     right_gripper.default_max_effort_n: 15.0
     right_gripper.timeout_sec: 5.0
     right_gripper.stall_timeout_sec: 0.5
+    # Match CuRobo default_joint_position without modifying the URDF/MJCF.
+    initial_joint_names:
+      - Joint1_L
+      - Joint2_L
+      - Joint3_L
+      - Joint4_L
+      - Joint1_R
+      - Joint2_R
+      - Joint3_R
+      - Joint4_R
+    initial_joint_positions:
+      - -0.963
+      - 1.546
+      - 1.616
+      - -2.047
+      - -2.105
+      - -1.443
+      - 1.551
+      - -2.064

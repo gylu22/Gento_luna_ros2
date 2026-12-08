@@ -573,19 +573,19 @@
     <position name="act_Gento_Luna_Leg_J6_Joint" joint="Gento_Luna_Leg_J6_Joint" kp="1932.1127" kv="205.00352" ctrlrange="-2.9670597 2.9670597" forcerange="-108 108" />
     <position name="act_Joint1_R" joint="Joint1_R" kp="2977.1345" kv="118.45642" ctrlrange="-3.0194 3.0194" forcerange="-42 42" />
     <position name="act_Joint2_R" joint="Joint2_R" kp="4185.9175" kv="166.55237" ctrlrange="-1.919862 1.919862" forcerange="-22 22" />
-    <position name="act_Joint3_R" joint="Joint3_R" kp="600.0" kv="24.0" ctrlrange="-3.0194 3.0194" forcerange="-22 22" />
+    <position name="act_Joint3_R" joint="Joint3_R" kp="600.0" kv="10.0" ctrlrange="-3.0194 3.0194" forcerange="-22 22" />
     <position name="act_Joint4_R" joint="Joint4_R" kp="680.40246" kv="27.072354" ctrlrange="-2.5307 0.7854" forcerange="-22 22" />
-    <position name="act_Joint5_R" joint="Joint5_R" kp="250.0" kv="10.0" ctrlrange="-3.0194 3.0194" forcerange="-6.2 6.2" />
-    <position name="act_Joint6_R" joint="Joint6_R" kp="250.0" kv="10.0" ctrlrange="-1.0472 1.0472" forcerange="-6.2 6.2" />
-    <position name="act_Joint7_R" joint="Joint7_R" kp="250.0" kv="10.0" ctrlrange="-1.5708 1.5708" forcerange="-6.2 6.2" />
+    <position name="act_Joint5_R" joint="Joint5_R" kp="250.0" kv="2.5" ctrlrange="-3.0194 3.0194" forcerange="-6.2 6.2" />
+    <position name="act_Joint6_R" joint="Joint6_R" kp="250.0" kv="2.5" ctrlrange="-1.0472 1.0472" forcerange="-6.2 6.2" />
+    <position name="act_Joint7_R" joint="Joint7_R" kp="250.0" kv="2.5" ctrlrange="-1.5708 1.5708" forcerange="-6.2 6.2" />
     <position name="act_Arm_R10_Joint" joint="Arm_R10_Joint" kp="20000" kv="300" ctrlrange="0 0.04" forcerange="-30 30" />
     <position name="act_Joint1_L" joint="Joint1_L" kp="2974.3166" kv="118.3443" ctrlrange="-3.0194 3.0194" forcerange="-35 35" />
     <position name="act_Joint2_L" joint="Joint2_L" kp="4186.4056" kv="166.57179" ctrlrange="-1.919862 1.919862" forcerange="-35 35" />
-    <position name="act_Joint3_L" joint="Joint3_L" kp="600.0" kv="24.0" ctrlrange="-3.0194 3.0194" forcerange="-18 18" />
+    <position name="act_Joint3_L" joint="Joint3_L" kp="600.0" kv="10.0" ctrlrange="-3.0194 3.0194" forcerange="-18 18" />
     <position name="act_Joint4_L" joint="Joint4_L" kp="680.98247" kv="27.095432" ctrlrange="-2.5307 0.7854" forcerange="-18 18" />
-    <position name="act_Joint5_L" joint="Joint5_L" kp="250.0" kv="10.0" ctrlrange="-3.0194 3.0194" forcerange="-5.5 5.5" />
-    <position name="act_Joint6_L" joint="Joint6_L" kp="250.0" kv="10.0" ctrlrange="-1.0472 1.0472" forcerange="-5.5 5.5" />
-    <position name="act_Joint7_L" joint="Joint7_L" kp="250.0" kv="10.0" ctrlrange="-1.5708 1.5708" forcerange="-5.5 5.5" />
+    <position name="act_Joint5_L" joint="Joint5_L" kp="250.0" kv="2.5" ctrlrange="-3.0194 3.0194" forcerange="-5.5 5.5" />
+    <position name="act_Joint6_L" joint="Joint6_L" kp="250.0" kv="2.5" ctrlrange="-1.0472 1.0472" forcerange="-5.5 5.5" />
+    <position name="act_Joint7_L" joint="Joint7_L" kp="250.0" kv="2.5" ctrlrange="-1.5708 1.5708" forcerange="-5.5 5.5" />
     <position name="act_Arm_L10_Joint" joint="Arm_L10_Joint" kp="20000" kv="300" ctrlrange="0 0.04" forcerange="-30 30" />
     <position name="act_Head_J1_joint" joint="Head_J1_joint" kp="432.82532" kv="5.5109032" ctrlrange="-1.5707963 1.5707963" forcerange="-18 18" />
     <position name="act_Head_J2_Joint" joint="Head_J2_Joint" kp="4000" kv="200" ctrlrange="-0.43633231 0.43633231" forcerange="-18 18" />

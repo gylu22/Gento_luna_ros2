@@ -82,3 +82,34 @@ def set_position_targets(
             position = float(np.clip(position, lower, upper))
         data.ctrl[actuator_id] = position
     return unknown
+
+
+def apply_initial_joint_positions(
+    model: Any,
+    data: Any,
+    bindings_by_name: dict[str, JointBinding],
+    names: list[str],
+    positions: list[float],
+) -> None:
+    """Apply finite, range-checked initial joint positions to ``data.qpos``."""
+    if len(names) != len(positions):
+        raise ValueError("initial_joint_names and initial_joint_positions lengths differ")
+    if len(set(names)) != len(names):
+        raise ValueError("initial_joint_names contains duplicate names")
+    for name, raw_position in zip(names, positions):
+        binding = bindings_by_name.get(name)
+        if binding is None:
+            raise ValueError(f"unknown initial joint {name!r}")
+        position = float(raw_position)
+        if not np.isfinite(position):
+            raise ValueError(f"initial position for {name!r} is not finite")
+        if bool(model.jnt_limited[binding.joint_id]):
+            lower, upper = model.jnt_range[binding.joint_id]
+            if position < float(lower) - 1.0e-6 or position > float(upper) + 1.0e-6:
+                raise ValueError(
+                    f"initial position for {name!r}={position:.6f} outside "
+                    f"[{float(lower):.6f}, {float(upper):.6f}]"
+                )
+            position = float(np.clip(position, lower, upper))
+        data.qpos[binding.qpos_address] = position
+        data.qvel[binding.dof_address] = 0.0

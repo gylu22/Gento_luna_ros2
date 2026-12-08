@@ -11,6 +11,7 @@ from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Time
 from gento_luna_interfaces.msg import SceneObjectState, SceneObjectStateArray
 from gento_luna_interfaces.srv import UpdateObjectAttachment
+from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -18,7 +19,11 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
-from .model import resolve_joint_bindings, set_position_targets
+from .model import (
+    apply_initial_joint_positions,
+    resolve_joint_bindings,
+    set_position_targets,
+)
 from .gripper_controller import GripperController
 from .grasp_contact import GraspContactMonitor
 from .object_attachment import relative_pose
@@ -60,6 +65,14 @@ class MujocoSimNode(Node):
         self.declare_parameter("grasp_contact_min_force_n", 0.1)
         self.declare_parameter("grasp_slip_position_tolerance_m", 0.015)
         self.declare_parameter("grasp_slip_orientation_tolerance_rad", 0.2)
+        self.declare_parameter(
+            "initial_joint_names",
+            descriptor=ParameterDescriptor(type=ParameterType.PARAMETER_STRING_ARRAY),
+        )
+        self.declare_parameter(
+            "initial_joint_positions",
+            descriptor=ParameterDescriptor(type=ParameterType.PARAMETER_DOUBLE_ARRAY),
+        )
         self._validate_parameters()
 
         import mujoco
@@ -99,6 +112,20 @@ class MujocoSimNode(Node):
         self._bindings_by_name = {binding.name: binding for binding in self._bindings}
         self._actuated = tuple(
             binding for binding in self._bindings if binding.actuator_id is not None
+        )
+        self._initial_joint_names = list(
+            self.get_parameter("initial_joint_names").value or ()
+        )
+        self._initial_joint_positions = [
+            float(value)
+            for value in (self.get_parameter("initial_joint_positions").value or ())
+        ]
+        apply_initial_joint_positions(
+            self._model,
+            self._data,
+            self._bindings_by_name,
+            self._initial_joint_names,
+            self._initial_joint_positions,
         )
         self._hold_current_positions()
         mujoco.mj_forward(self._model, self._data)
@@ -224,6 +251,13 @@ class MujocoSimNode(Node):
         for gripper in self._grippers:
             gripper.reset()
         self._mujoco.mj_resetData(self._model, self._data)
+        apply_initial_joint_positions(
+            self._model,
+            self._data,
+            self._bindings_by_name,
+            self._initial_joint_names,
+            self._initial_joint_positions,
+        )
         self._hold_current_positions()
         for gripper in self._grippers:
             gripper.reset()
