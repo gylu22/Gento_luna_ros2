@@ -98,6 +98,10 @@ def main(args: Sequence[str] | None = None) -> None:
     parser.add_argument("--approach-offset", type=float, default=-0.15)
     parser.add_argument("--approach-in-world", action="store_true")
     parser.add_argument(
+        "--hold-inactive-arm", action="store_true",
+        help="Hold the other TCP during approach, insertion and lift (default: free)",
+    )
+    parser.add_argument(
         "--lift-offset", nargs=3, type=float, default=(0.0, 0.0, 0.10)
     )
     parsed, ros_args = parser.parse_known_args(args)
@@ -106,6 +110,7 @@ def main(args: Sequence[str] | None = None) -> None:
     node = GraspObjectClient(parsed.action_name)
     try:
         goal = GraspObject.Goal()
+        goal.hold_inactive_arm = parsed.hold_inactive_arm
         goal.object_name = parsed.object_name
         goal.tool_frame = parsed.tool_frame
         goal.grasp_candidates = [

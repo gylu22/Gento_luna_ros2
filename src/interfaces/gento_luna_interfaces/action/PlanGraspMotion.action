@@ -9,6 +9,8 @@ bool use_current_state
 sensor_msgs/JointState start_state
 
 string tool_frame
+# Hold the inactive TCP at its start pose; false leaves it free for avoidance.
+bool hold_inactive_arm
 geometry_msgs/PoseStamped[] grasp_candidates
 uint8 approach_axis
 float64 approach_offset_m

@@ -2,6 +2,8 @@ uint8 PREPARE_GRASP=0
 uint8 ATTACH=1
 uint8 DETACH=2
 uint8 RESTORE=3
+# Simulation only: check physical grasp, without constraining object motion.
+uint8 CHECK_GRASP=4
 
 uint8 operation
 string object_name

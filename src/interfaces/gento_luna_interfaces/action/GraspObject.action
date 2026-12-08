@@ -5,6 +5,8 @@ uint8 AXIS_Z=2
 
 string object_name
 string tool_frame
+# Apply the same inactive TCP hold policy to approach, insertion, and lift.
+bool hold_inactive_arm
 geometry_msgs/PoseStamped[] grasp_candidates
 uint8 approach_axis
 float64 approach_offset_m

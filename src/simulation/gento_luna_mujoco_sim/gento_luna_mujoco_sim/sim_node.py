@@ -19,7 +19,9 @@ from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
 from .model import resolve_joint_bindings, set_position_targets
-from .object_attachment import compose_pose, relative_pose
+from .gripper_controller import GripperController
+from .grasp_contact import GraspContactMonitor
+from .object_attachment import relative_pose
 from .scene import load_model_with_scene, load_world_scene
 
 
@@ -54,6 +56,10 @@ class MujocoSimNode(Node):
         self.declare_parameter("realtime_factor", 1.0)
         self.declare_parameter("command_timeout_sec", 0.5)
         self.declare_parameter("enable_viewer", False)
+        self.declare_parameter("grasp_contact_duration_sec", 0.1)
+        self.declare_parameter("grasp_contact_min_force_n", 0.1)
+        self.declare_parameter("grasp_slip_position_tolerance_m", 0.015)
+        self.declare_parameter("grasp_slip_orientation_tolerance_rad", 0.2)
         self._validate_parameters()
 
         import mujoco
@@ -96,6 +102,23 @@ class MujocoSimNode(Node):
         )
         self._hold_current_positions()
         mujoco.mj_forward(self._model, self._data)
+
+        self._grippers = [GripperController(self, side) for side in ("left", "right")]
+        self._gripper_joints = {
+            f"Arm_{side}{index}_Joint" for side in ("L", "R") for index in (10, 11)
+        }
+        self._finger_pairs = {
+            f"Arm_{side}_Finger_TCP": tuple(
+                mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_BODY,
+                                 f"Arm_{side}{index}_Link") for index in (10, 11)
+            ) for side in ("L", "R")
+        }
+        if any(body < 0 for pair in self._finger_pairs.values() for body in pair):
+            raise ValueError("grasp contact monitor cannot resolve finger bodies")
+        self._grasp_contacts = GraspContactMonitor(
+            float(self.get_parameter("grasp_contact_duration_sec").value),
+            float(self.get_parameter("grasp_contact_min_force_n").value),
+        )
 
         state_qos = QoSProfile(
             depth=10,
@@ -152,7 +175,9 @@ class MujocoSimNode(Node):
         )
 
     def _validate_parameters(self) -> None:
-        for name in ("publish_rate_hz", "realtime_factor", "command_timeout_sec"):
+        for name in ("publish_rate_hz", "realtime_factor", "command_timeout_sec",
+                     "grasp_contact_duration_sec", "grasp_contact_min_force_n",
+                     "grasp_slip_position_tolerance_m", "grasp_slip_orientation_tolerance_rad"):
             value = float(self.get_parameter(name).value)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"parameter {name!r} must be finite and positive")
@@ -171,13 +196,18 @@ class MujocoSimNode(Node):
             ]
 
     def _command_callback(self, message: JointState) -> None:
+        if len(message.name) != len(message.position):
+            self.get_logger().error("rejected joint command: name/position length mismatch")
+            return
+        commands = [(n, p) for n, p in zip(message.name, message.position)
+                    if n not in self._gripper_joints]
         try:
             unknown = set_position_targets(
                 self._model,
                 self._data,
                 self._bindings_by_name,
-                list(message.name),
-                list(message.position),
+                [n for n, _ in commands],
+                [p for _, p in commands],
             )
         except ValueError as exc:
             self.get_logger().error(f"rejected joint command: {exc}")
@@ -190,8 +220,13 @@ class MujocoSimNode(Node):
         self._command_timed_out = False
 
     def _reset_callback(self, _: Trigger.Request, response: Trigger.Response):
+        self._grasp_contacts.clear()
+        for gripper in self._grippers:
+            gripper.reset()
         self._mujoco.mj_resetData(self._model, self._data)
         self._hold_current_positions()
+        for gripper in self._grippers:
+            gripper.reset()
         self._mujoco.mj_forward(self._model, self._data)
         self._last_command_time = None
         self._command_timed_out = False
@@ -209,6 +244,18 @@ class MujocoSimNode(Node):
             return response
         operation = int(request.operation)
         if operation == UpdateObjectAttachment.Request.ATTACH:
+            if object_name in self._simulated_attachments:
+                response.success = False
+                response.message = "object is already attached; detach before another attach"
+                return response
+            if not self._grasp_contacts.ready(link_name, object_name, self._data.time):
+                response.success = False
+                response.message = (
+                    f"grasp unconfirmed: both fingers of {link_name!r} must maintain "
+                    f"force-bearing contact with {object_name!r} for "
+                    f"{self._grasp_contacts.duration_sec:.3f}s; attachment refused"
+                )
+                return response
             body_id = self._mujoco.mj_name2id(
                 self._model,
                 self._mujoco.mjtObj.mjOBJ_BODY,
@@ -234,7 +281,35 @@ class MujocoSimNode(Node):
                 relative_quaternion,
             )
             response.success = True
-            response.message = f"attached {object_name!r} in MuJoCo"
+            response.message = f"physical grasp of {object_name!r} confirmed; monitoring only"
+        elif operation == UpdateObjectAttachment.Request.CHECK_GRASP:
+            registration = self._simulated_attachments.get(object_name)
+            if registration is None:
+                response.success = False
+                response.message = "physical grasp is not registered"
+                return response
+            body_id, initial_position, initial_quaternion = registration
+            actual_link = self._mujoco.mj_id2name(
+                self._model, self._mujoco.mjtObj.mjOBJ_BODY, body_id
+            )
+            object_id = self._dynamic_objects[object_name]
+            position, quaternion = relative_pose(
+                self._data.xpos[body_id], self._data.xquat[body_id],
+                self._data.xpos[object_id], self._data.xquat[object_id],
+            )
+            distance = math.sqrt(sum((a - b) ** 2 for a, b in zip(position, initial_position)))
+            dot = abs(sum(a * b for a, b in zip(quaternion, initial_quaternion)))
+            angle = 2 * math.acos(min(1.0, dot))
+            contact = self._grasp_contacts.ready(actual_link, object_name, self._data.time)
+            response.success = bool(
+                link_name == actual_link and contact
+                and distance <= self.get_parameter("grasp_slip_position_tolerance_m").value
+                and angle <= self.get_parameter("grasp_slip_orientation_tolerance_rad").value
+            )
+            response.message = (
+                f"physical grasp: contact={contact}, translation_slip_m={distance:.5f}, "
+                f"rotation_slip_rad={angle:.5f}"
+            )
         elif operation == UpdateObjectAttachment.Request.DETACH:
             if object_name not in self._simulated_attachments:
                 response.success = False
@@ -242,7 +317,7 @@ class MujocoSimNode(Node):
                 return response
             del self._simulated_attachments[object_name]
             response.success = True
-            response.message = f"detached {object_name!r} in MuJoCo"
+            response.message = f"stopped monitoring {object_name!r}; open gripper to release"
         elif operation in (
             UpdateObjectAttachment.Request.PREPARE_GRASP,
             UpdateObjectAttachment.Request.RESTORE,
@@ -254,24 +329,6 @@ class MujocoSimNode(Node):
             response.message = f"unsupported operation {operation}"
         return response
 
-    def _apply_simulated_attachments(self) -> None:
-        for object_name, attachment in self._simulated_attachments.items():
-            body_id, relative_position, relative_quaternion = attachment
-            position, quaternion = compose_pose(
-                self._data.xpos[body_id],
-                self._data.xquat[body_id],
-                relative_position,
-                relative_quaternion,
-            )
-            joint_id = self._object_free_joints[object_name]
-            qpos_address = int(self._model.jnt_qposadr[joint_id])
-            dof_address = int(self._model.jnt_dofadr[joint_id])
-            self._data.qpos[qpos_address:qpos_address + 3] = position
-            self._data.qpos[qpos_address + 3:qpos_address + 7] = quaternion
-            self._data.qvel[dof_address:dof_address + 6] = 0.0
-        if self._simulated_attachments:
-            self._mujoco.mj_forward(self._model, self._data)
-
     def _update(self) -> None:
         if (
             self._last_command_time is not None
@@ -282,11 +339,13 @@ class MujocoSimNode(Node):
             self._command_timed_out = True
             self.get_logger().warning("joint command timed out; holding current state")
         self._step_accumulator += self._steps_per_tick
+        for gripper in self._grippers:
+            gripper.update()
         step_count = int(self._step_accumulator)
         self._step_accumulator -= step_count
         for _ in range(step_count):
             self._mujoco.mj_step(self._model, self._data)
-            self._apply_simulated_attachments()
+            self._update_grasp_contacts()
         self._publish_state()
         if self._viewer is not None:
             if self._viewer.is_running():
@@ -294,6 +353,21 @@ class MujocoSimNode(Node):
             else:
                 self._viewer.close()
                 self._viewer = None
+
+    def _update_grasp_contacts(self) -> None:
+        import numpy as np
+
+        contacts = []
+        force = np.zeros(6)
+        for index in range(self._data.ncon):
+            contact = self._data.contact[index]
+            self._mujoco.mj_contactForce(self._model, self._data, index, force)
+            contacts.append((int(self._model.geom_bodyid[contact.geom1]),
+                             int(self._model.geom_bodyid[contact.geom2]),
+                             float(force[0])))
+        self._grasp_contacts.update(
+            float(self._data.time), contacts, self._finger_pairs, self._dynamic_objects
+        )
 
     def _publish_state(self) -> None:
         stamp = time_message(float(self._data.time))
@@ -330,6 +404,9 @@ class MujocoSimNode(Node):
         self._clock_publisher.publish(Clock(clock=stamp))
 
     def destroy_node(self) -> bool:
+        for gripper in self._grippers:
+            gripper.reset()
+            gripper.server.destroy()
         if self._viewer is not None:
             self._viewer.close()
             self._viewer = None

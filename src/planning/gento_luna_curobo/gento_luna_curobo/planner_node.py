@@ -1219,6 +1219,7 @@ class CuroboPlannerNode(Node):
                 f"grasp planning request: request_id={request.request_id!r}, "
                 f"tool_frame={request.tool_frame!r}, "
                 f"candidates={len(request.grasp_candidates)}, "
+                f"hold_inactive_arm={request.hold_inactive_arm}, "
                 f"use_current_state={request.use_current_state}, "
                 f"ik_seeds={self._backend.num_ik_seeds}, "
                 f"trajopt_seeds={self._backend.num_trajopt_seeds}"
@@ -1253,6 +1254,7 @@ class CuroboPlannerNode(Node):
                 start,
                 request.tool_frame,
                 candidates,
+                hold_inactive_arm=bool(request.hold_inactive_arm),
                 approach_axis=approach_axis,
                 approach_offset_m=float(request.approach_offset_m),
                 approach_in_tool_frame=bool(request.approach_in_tool_frame),
@@ -1405,6 +1407,7 @@ class CuroboPlannerNode(Node):
                 f"phase_name={request.phase_name!r}, "
                 f"tool_frame={request.tool_frame!r}, "
                 f"waypoints={len(request.waypoints)}, "
+                f"hold_inactive_arm={request.hold_inactive_arm}, "
                 f"use_current_state={request.use_current_state}"
             )
             goal_handle.publish_feedback(
@@ -1438,6 +1441,7 @@ class CuroboPlannerNode(Node):
                 start,
                 request.tool_frame,
                 waypoints,
+                hold_inactive_arm=bool(request.hold_inactive_arm),
                 path_tolerance=path_tolerance,
                 final_tolerance=final_tolerance,
                 max_attempts=attempts,

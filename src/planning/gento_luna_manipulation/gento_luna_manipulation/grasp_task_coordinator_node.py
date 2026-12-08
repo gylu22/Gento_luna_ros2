@@ -7,7 +7,8 @@ import threading
 import time
 from typing import Any, Callable, Sequence
 
-from control_msgs.action import FollowJointTrajectory
+from control_msgs.action import FollowJointTrajectory, GripperCommand
+from action_msgs.msg import GoalStatus
 from gento_luna_interfaces.action import (
     GraspObject,
     PlanCartesianPath,
@@ -65,6 +66,14 @@ class GraspTaskCoordinatorNode(Node):
         self.declare_parameter("planning_timeout_sec", 90.0)
         self.declare_parameter("execution_timeout_sec", 180.0)
         self.declare_parameter("service_timeout_sec", 5.0)
+        self.declare_parameter("gripper_open_width_m", 0.08)
+        self.declare_parameter("gripper_closed_width_m", 0.0)
+        self.declare_parameter("gripper_max_effort_n", 15.0)
+        self.declare_parameter("gripper_timeout_sec", 8.0)
+        self.declare_parameter("gripper_settle_sec", 0.3)
+        self.declare_parameter("grasp_check_period_sec", 0.1)
+        self.declare_parameter("left_gripper_action", "left_gripper/gripper_command")
+        self.declare_parameter("right_gripper_action", "right_gripper/gripper_command")
         self._validate_parameters()
 
         self._grasp_planning_action = str(
@@ -83,6 +92,13 @@ class GraspTaskCoordinatorNode(Node):
             self.get_parameter("simulated_attachment_service").value
         )
         callback_group = ReentrantCallbackGroup()
+        self._gripper_clients = {
+            f"Arm_{side}_Finger_TCP": ActionClient(
+                self, GripperCommand, str(self.get_parameter(parameter).value),
+                callback_group=callback_group,
+            ) for side, parameter in (("L", "left_gripper_action"),
+                                      ("R", "right_gripper_action"))
+        }
         self._grasp_planner = ActionClient(
             self,
             PlanGraspMotion,
@@ -112,6 +128,8 @@ class GraspTaskCoordinatorNode(Node):
             callback_group=callback_group,
         )
         self._goal_lock = threading.Lock()
+        self._guard_request = None
+        self._grasp_lost = False
         self._goal_reserved = False
         self._action_server = ActionServer(
             self,
@@ -137,12 +155,18 @@ class GraspTaskCoordinatorNode(Node):
             "planning_timeout_sec",
             "execution_timeout_sec",
             "service_timeout_sec",
+            "gripper_max_effort_n", "gripper_timeout_sec", "gripper_settle_sec",
+            "grasp_check_period_sec",
         ):
             value = float(self.get_parameter(name).value)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(
                     f"parameter {name!r} must be finite and positive"
                 )
+        opened = float(self.get_parameter("gripper_open_width_m").value)
+        closed = float(self.get_parameter("gripper_closed_width_m").value)
+        if not (math.isfinite(opened) and math.isfinite(closed) and 0 <= closed < opened):
+            raise ValueError("gripper widths must satisfy 0 <= closed < open")
 
     def _goal_callback(self, request: GraspObject.Goal) -> GoalResponse:
         if not request.object_name.strip() or request.tool_frame not in (
@@ -211,11 +235,22 @@ class GraspTaskCoordinatorNode(Node):
         timeout_sec: float,
         goal_handle: Any | None = None,
         cancel: Callable[[], Any] | None = None,
+        guard: Callable[[], None] | None = None,
     ) -> Any:
         complete = threading.Event()
         future.add_done_callback(lambda _: complete.set())
         deadline = time.monotonic() + timeout_sec
+        next_check = 0.0
         while rclpy.ok() and not complete.wait(0.05):
+            if guard is not None and time.monotonic() >= next_check:
+                try:
+                    guard()
+                except Exception:
+                    if cancel is not None:
+                        # Wait for stop acknowledgement before scene recovery.
+                        self._wait_future(cancel(), 2.0)
+                    raise
+                next_check = time.monotonic() + float(self.get_parameter("grasp_check_period_sec").value)
             if goal_handle is not None and goal_handle.is_cancel_requested:
                 if cancel is not None:
                     cancel()
@@ -258,14 +293,74 @@ class GraspTaskCoordinatorNode(Node):
                 timeout_sec,
                 goal_handle,
                 child.cancel_goal_async,
+                self._check_payload if self._guard_request is not None else None,
             )
             if wrapped is None:
                 raise RuntimeError(f"{label} returned no result")
+            if wrapped.status != GoalStatus.STATUS_SUCCEEDED:
+                raise RuntimeError(f"{label} ended with Action status {wrapped.status}")
+            if self._guard_request is not None:
+                self._check_payload()
             return wrapped.result
         except TaskCancelled:
             raise
         except Exception as exc:
             raise TaskFailure(failure_code, f"{label} failed: {exc}") from exc
+
+    def _check_payload(self):
+        request = self._guard_request
+        if request is None:
+            return
+        try:
+            self._call_attachment(
+                self._simulated_attachment, UpdateObjectAttachment.Request.CHECK_GRASP,
+                request.object_name, request.tool_frame, "physical grasp check",
+            )
+        except Exception as exc:
+            self._grasp_lost = True
+            raise TaskFailure(GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+                              f"physical grasp lost or unverified: {exc}") from exc
+
+    def _command_gripper(self, request, goal_handle, *, opening):
+        client = self._gripper_clients[request.tool_frame]
+        self._wait_for_endpoint(
+            client.wait_for_server,
+            timeout=float(self.get_parameter("dependency_timeout_sec").value),
+            goal_handle=goal_handle, kind="action", name=request.tool_frame,
+            label="gripper",
+        )
+        label = "opening_gripper" if opening else "closing_gripper"
+        self._feedback(
+            goal_handle,
+            GraspObject.Feedback.PHASE_VALIDATING if opening else
+            GraspObject.Feedback.PHASE_EXECUTING_INSERTION,
+            label, label, 0.08 if opening else 0.52, False,
+        )
+        goal = GripperCommand.Goal()
+        parameter = "gripper_open_width_m" if opening else "gripper_closed_width_m"
+        goal.command.position = float(self.get_parameter(parameter).value)
+        goal.command.max_effort = float(self.get_parameter("gripper_max_effort_n").value)
+        result = self._send_action(
+            client, goal, float(self.get_parameter("gripper_timeout_sec").value),
+            goal_handle, label, GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+        )
+        self.get_logger().info(
+            f"{label}: width_m={result.position:.5f}, effort_n={result.effort:.3f}, "
+            f"reached={result.reached_goal}, stalled={result.stalled}"
+        )
+        if not result.reached_goal and (opening or not result.stalled):
+            raise TaskFailure(GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+                              f"{label} did not complete")
+        if not opening:
+            # Closing/stall is not a grasp verdict. The simulation attachment
+            # service independently gates on sustained bilateral target contact.
+            deadline = time.monotonic() + float(self.get_parameter("gripper_settle_sec").value)
+            while time.monotonic() < deadline:
+                if goal_handle.is_cancel_requested:
+                    raise TaskCancelled()
+                if not rclpy.ok():
+                    raise RuntimeError("ROS shutdown during gripper settling")
+                time.sleep(0.02)
 
     def _execute_trajectory(
         self, trajectory: Any, goal_handle: Any, label: str
@@ -465,6 +560,17 @@ class GraspTaskCoordinatorNode(Node):
         request: GraspObject.Goal,
         state: GraspAttachmentState,
     ) -> None:
+        self._guard_request = None
+        if self._grasp_lost and state.planner_attached:
+            try:
+                self._call_attachment(
+                    self._planner_attachment, UpdateObjectAttachment.Request.DETACH,
+                    request.object_name, request.tool_frame,
+                    "remove lost payload collision model at measured object pose",
+                )
+                state.planner_attached = False
+            except Exception as error:
+                self.get_logger().error(f"lost payload cleanup failed; planner state uncertain: {error}")
         if state.needs_simulation_rollback:
             try:
                 self._call_attachment(
@@ -496,6 +602,7 @@ class GraspTaskCoordinatorNode(Node):
 
     def _grasp_plan(self, request: GraspObject.Goal, goal_handle: Any) -> Any:
         goal = PlanGraspMotion.Goal()
+        goal.hold_inactive_arm = request.hold_inactive_arm
         goal.use_current_state = True
         goal.tool_frame = request.tool_frame
         goal.grasp_candidates = request.grasp_candidates
@@ -551,6 +658,7 @@ class GraspTaskCoordinatorNode(Node):
         )
         target = offset_pose(self._pose_values(selected_pose), offset)
         goal = PlanCartesianPath.Goal()
+        goal.hold_inactive_arm = request.hold_inactive_arm
         goal.use_current_state = True
         goal.tool_frame = request.tool_frame
         goal.waypoints = [
@@ -626,6 +734,8 @@ class GraspTaskCoordinatorNode(Node):
     def _execute(self, goal_handle: Any) -> GraspObject.Result:
         request = goal_handle.request
         state = GraspAttachmentState()
+        self._guard_request = None
+        self._grasp_lost = False
         selected_index = 0
         selected_pose = None
         try:
@@ -650,6 +760,7 @@ class GraspTaskCoordinatorNode(Node):
                     "lift_offset must be finite and non-zero",
                 )
             self._wait_for_dependencies(goal_handle)
+            self._command_gripper(request, goal_handle, opening=True)
             self._feedback(
                 goal_handle,
                 GraspObject.Feedback.PHASE_VALIDATING,
@@ -695,12 +806,13 @@ class GraspTaskCoordinatorNode(Node):
             self._execute_trajectory(
                 grasp.insertion_trajectory, goal_handle, "insertion trajectory"
             )
+            self._command_gripper(request, goal_handle, opening=False)
 
             self._feedback(
                 goal_handle,
                 GraspObject.Feedback.PHASE_ATTACHING_SIMULATION,
                 "attaching_simulation",
-                "attaching object to the MuJoCo Finger TCP",
+                "confirming physical grasp and registering slip monitoring",
                 0.58,
                 False,
             )
@@ -743,6 +855,8 @@ class GraspTaskCoordinatorNode(Node):
                     str(exc),
                 ) from exc
             state.mark_planner_attached()
+            self._guard_request = request
+            self._check_payload()
             if goal_handle.is_cancel_requested:
                 raise TaskCancelled("cancelled with object attached")
 
@@ -770,7 +884,7 @@ class GraspTaskCoordinatorNode(Node):
                 goal_handle,
                 GraspObject.Feedback.PHASE_COMPLETE,
                 "complete",
-                "grasp complete; object remains attached",
+                "physical grasp and lift complete; gripper maintains force",
                 1.0,
                 True,
             )
@@ -806,6 +920,7 @@ class GraspTaskCoordinatorNode(Node):
                 selected_pose,
             )
         finally:
+            self._guard_request = None
             with self._goal_lock:
                 self._goal_reserved = False
 

@@ -5,3 +5,11 @@
     planning_timeout_sec: 90.0
     execution_timeout_sec: 180.0
     service_timeout_sec: 5.0
+    left_gripper_action: left_gripper/gripper_command
+    right_gripper_action: right_gripper/gripper_command
+    gripper_open_width_m: 0.08
+    gripper_closed_width_m: 0.0
+    gripper_max_effort_n: 15.0
+    gripper_timeout_sec: 8.0
+    gripper_settle_sec: 0.3
+    grasp_check_period_sec: 0.1

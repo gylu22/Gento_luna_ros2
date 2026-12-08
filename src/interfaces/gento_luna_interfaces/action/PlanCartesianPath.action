@@ -4,6 +4,9 @@ bool use_current_state
 sensor_msgs/JointState start_state
 
 string tool_frame
+# Track the inactive TCP at its start pose too (orientation follows track_orientation).
+# False leaves the inactive arm free while retaining collision checking.
+bool hold_inactive_arm
 geometry_msgs/PoseStamped[] waypoints
 
 # Positive tolerances in metres and radians. Path tolerances apply to every

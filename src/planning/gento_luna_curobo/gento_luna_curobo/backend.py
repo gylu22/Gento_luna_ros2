@@ -389,11 +389,16 @@ class CuroboBackend:
         start_positions: Sequence[float],
         active_tool: str,
         waypoints_wxyz: Sequence[Sequence[float]],
+        *,
+        hold_inactive_arm: bool = False,
     ):
-        """Build a padded waypoint goal for one active Finger TCP."""
+        """Track only the active TCP unless an inactive TCP hold is requested."""
+        if active_tool not in self.tool_frames:
+            raise ValueError(f"unknown tool frame: {active_tool!r}")
+        tracked_frames = list(self.tool_frames) if hold_inactive_arm else [active_tool]
         start_poses = self.compute_tool_poses(start_positions)
         position_rows, quaternion_rows = waypoint_target_rows(
-            self.tool_frames,
+            tracked_frames,
             start_poses,
             active_tool,
             waypoints_wxyz,
@@ -404,7 +409,7 @@ class CuroboBackend:
         device_cfg = self._planner.default_joint_state.device_cfg
         position = device_cfg.to_device([position_rows])
         quaternion = device_cfg.to_device([quaternion_rows])
-        return GoalToolPose(self.tool_frames, position, quaternion)
+        return GoalToolPose(tracked_frames, position, quaternion)
 
     def _make_grasp_goal(
         self,
@@ -685,15 +690,12 @@ class CuroboBackend:
         finetune_attempts: int = 1,
         track_orientation: bool = True,
         outer_iterations: int = 4,
+        hold_inactive_arm: bool = False,
     ):
-        """Plan waypoints while holding the inactive Finger TCP at its start pose.
-
-        CuRobo validates terminal IK with ``final_tolerance`` on every tool
-        frame, so the inactive tool must stay tracked; leaving it untracked
-        lets IK move that arm and rejects every terminal seed.
-        """
+        """Plan waypoints with an optional inactive TCP hold, retaining full-body collisions."""
         goal = self._make_waypoint_goal(
-            start_positions, active_tool, waypoints_wxyz
+            start_positions, active_tool, waypoints_wxyz,
+            hold_inactive_arm=hold_inactive_arm,
         )
         return self._planner.plan_pose_waypoints(
             goal,
@@ -717,17 +719,12 @@ class CuroboBackend:
         approach_in_tool_frame: bool,
         path_tolerance: tuple[float, float],
         disable_collision_links: Sequence[str],
+        hold_inactive_arm: bool = False,
     ):
-        """Plan a grasp with the inactive Finger TCP left untracked.
+        """Select/approach with plan_grasp, then insert with the requested TCP policy.
 
-        CuRobo's built-in insertion phase reuses the padded goalset row of the
-        inactive tool (its pose at the request start). Because the inactive
-        arm is free to move during the approach, that row no longer matches the
-        arm's pose at the approach end, so the linear insertion reference for
-        the inactive tool becomes an unintended sweep and the phase fails.
-        CuRobo therefore only selects the grasp and plans the approach; the
-        insertion is planned here from the approach end, holding the inactive
-        tool at its approach-end pose.
+        Insertion starts from the approach end; optional hold targets use that
+        state's FK. Gripper control and attached-object lift remain task-level.
         """
         goal = self._make_grasp_goal(
             start_positions,
@@ -736,7 +733,7 @@ class CuroboBackend:
         )
         groups = joint_groups_for_active_tool(self.joint_names, active_tool)
         contact_links = list(disable_collision_links)
-        self._set_tool_pose_tracking(groups.inactive_tool, enabled=False)
+        self._set_tool_pose_tracking(groups.inactive_tool, enabled=hold_inactive_arm)
         try:
             result = self._planner.plan_grasp(
                 goal,
@@ -778,6 +775,7 @@ class CuroboBackend:
                 finetune_attempts=0,
                 track_orientation=True,
                 outer_iterations=1,
+                hold_inactive_arm=hold_inactive_arm,
             )
         finally:
             self._planner.enable_link_collision(contact_links)

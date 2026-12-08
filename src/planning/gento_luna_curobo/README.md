@@ -70,6 +70,13 @@ arm may move for collision avoidance while still participating in whole-robot
 collision checking. `cartesian_outer_iterations` limits the initial
 solve/check passes, and path and final tolerances are separate.
 
+`PlanCartesianPath` and `PlanGraspMotion` accept `hold_inactive_arm` (default
+false). True tracks the other TCP at the start of each phase; false leaves it
+free while keeping all robot collision geometry and output joints. Waypoint
+requests use the updated CuRobo `GoalToolPose.tool_frames` subset API in free
+mode, and both TCPs in hold mode. With `track_orientation=false`, Cartesian
+hold constrains position only. This option does not alter `PlanWholeBody`.
+
 `plan_grasp_motion` accepts up to `maximum_grasp_candidates` poses for one
 Finger TCP. CuRobo ranks reachable IK candidates against the measured start,
 plans a collision-checked approach, and then plans the constrained insertion.

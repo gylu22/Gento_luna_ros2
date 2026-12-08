@@ -7,7 +7,12 @@ from dataclasses import dataclass
 
 @dataclass
 class GraspAttachmentState:
-    """Track the two external attachment systems and partial states."""
+    """Track physical-grasp registration and planner collision attachment.
+
+    simulation_attached is a legacy field name: it denotes monitoring only,
+    never a weld or kinematic constraint. object_attached reports transaction
+    registration, not proof that friction can support the payload.
+    """
 
     simulation_attached: bool = False
     planner_prepared: bool = False
