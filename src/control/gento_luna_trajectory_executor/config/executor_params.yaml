@@ -8,4 +8,4 @@
     default_goal_time_tolerance_sec: 1.0
     simulation_clock_stall_timeout_sec: 5.0
     command_latch_duration_sec: 0.10
-    publish_velocity_commands: false
+    publish_velocity_commands: true

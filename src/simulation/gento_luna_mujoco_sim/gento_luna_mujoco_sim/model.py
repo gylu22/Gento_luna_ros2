@@ -61,14 +61,26 @@ def set_position_targets(
     bindings_by_name: dict[str, JointBinding],
     names: list[str],
     positions: list[float],
+    velocities: list[float] | None = None,
 ) -> list[str]:
-    """Set finite, range-clamped position targets and return unknown names."""
+    """Set finite, range-clamped position targets and optional velocity PD targets.
+
+    For MuJoCo ``<position>`` actuators (``mjBIAS_AFFINE`` with ``gainprm[0]=kp``,
+    ``biasprm[1]=-kp``, ``biasprm[2]=-kv``), setting ``biasprm[0] = kv * qd_des``
+    yields exact ``kp * (q_des - q) + kv * (qd_des - qd)`` PD torque while
+    preserving ``implicitfast`` implicit damping stability and ``forcerange``.
+    """
     if len(names) != len(positions):
         raise ValueError("joint command name and position lengths differ")
+    if velocities is not None and len(velocities) != len(names):
+        raise ValueError("joint command name and velocity lengths differ")
     if len(set(names)) != len(names):
         raise ValueError("joint command contains duplicate names")
     unknown: list[str] = []
-    for name, raw_position in zip(names, positions):
+    velocity_iter = (
+        velocities if velocities is not None else [0.0] * len(names)
+    )
+    for name, raw_position, raw_velocity in zip(names, positions, velocity_iter):
         binding = bindings_by_name.get(name)
         if binding is None or binding.actuator_id is None:
             unknown.append(name)
@@ -76,11 +88,16 @@ def set_position_targets(
         position = float(raw_position)
         if not np.isfinite(position):
             raise ValueError(f"joint command for {name!r} is not finite")
+        velocity = float(raw_velocity)
+        if not np.isfinite(velocity):
+            raise ValueError(f"joint velocity command for {name!r} is not finite")
         actuator_id = binding.actuator_id
         if bool(model.actuator_ctrllimited[actuator_id]):
             lower, upper = model.actuator_ctrlrange[actuator_id]
             position = float(np.clip(position, lower, upper))
         data.ctrl[actuator_id] = position
+        kv = max(0.0, float(-model.actuator_biasprm[actuator_id, 2]))
+        model.actuator_biasprm[actuator_id, 0] = kv * velocity
     return unknown
 
 

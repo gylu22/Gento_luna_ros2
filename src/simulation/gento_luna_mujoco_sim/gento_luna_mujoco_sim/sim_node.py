@@ -221,20 +221,42 @@ class MujocoSimNode(Node):
             self._data.ctrl[binding.actuator_id] = self._data.qpos[
                 binding.qpos_address
             ]
+            self._model.actuator_biasprm[binding.actuator_id, 0] = 0.0
 
     def _command_callback(self, message: JointState) -> None:
         if len(message.name) != len(message.position):
             self.get_logger().error("rejected joint command: name/position length mismatch")
             return
-        commands = [(n, p) for n, p in zip(message.name, message.position)
-                    if n not in self._gripper_joints]
+        has_velocity = len(message.velocity) > 0
+        if has_velocity and len(message.velocity) != len(message.name):
+            self.get_logger().error("rejected joint command: name/velocity length mismatch")
+            return
+        if has_velocity:
+            commands = [
+                (n, p, v)
+                for n, p, v in zip(message.name, message.position, message.velocity)
+                if n not in self._gripper_joints
+            ]
+            names = [n for n, _, _ in commands]
+            positions = [p for _, p, _ in commands]
+            velocities: list[float] | None = [v for _, _, v in commands]
+        else:
+            commands_pos = [
+                (n, p)
+                for n, p in zip(message.name, message.position)
+                if n not in self._gripper_joints
+            ]
+            names = [n for n, _ in commands_pos]
+            positions = [p for _, p in commands_pos]
+            velocities = None
         try:
             unknown = set_position_targets(
                 self._model,
                 self._data,
                 self._bindings_by_name,
-                [n for n, _ in commands],
-                [p for _, p in commands],
+                names,
+                positions,
+                velocities=velocities,
             )
         except ValueError as exc:
             self.get_logger().error(f"rejected joint command: {exc}")

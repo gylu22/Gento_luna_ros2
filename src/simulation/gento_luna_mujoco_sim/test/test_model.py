@@ -107,3 +107,32 @@ def test_apply_initial_joint_positions_sets_qpos_and_validates() -> None:
         apply_initial_joint_positions(model, data, by_name, ["bad_joint"], [0.0])
     with pytest.raises(ValueError, match="outside"):
         apply_initial_joint_positions(model, data, by_name, ["Joint1_L"], [100.0])
+
+
+def test_position_and_velocity_pd_torque_law() -> None:
+    mujoco, model, data = load_model()
+    bindings = resolve_joint_bindings(mujoco, model)
+    by_name = {binding.name: binding for binding in bindings}
+    binding = by_name["Joint7_L"]
+    aid = binding.actuator_id
+    kp = float(model.actuator_gainprm[aid, 0])
+    kv = float(-model.actuator_biasprm[aid, 2])
+    data.qpos[binding.qpos_address] = 0.10
+    data.qvel[binding.dof_address] = 0.50
+
+    # Unsaturated position + velocity error PD torque.
+    unknown = set_position_targets(
+        model, data, by_name, ["Joint7_L"], [0.11], velocities=[0.80]
+    )
+    assert unknown == []
+    mujoco.mj_forward(model, data)
+    expected = kp * (0.11 - 0.10) + kv * (0.80 - 0.50)
+    assert data.actuator_force[aid] == pytest.approx(expected, abs=1.0e-5)
+
+    # Omitting velocities resets desired velocity feedforward to zero.
+    set_position_targets(model, data, by_name, ["Joint7_L"], [0.11])
+    mujoco.mj_forward(model, data)
+    assert model.actuator_biasprm[aid, 0] == pytest.approx(0.0)
+    assert data.actuator_force[aid] == pytest.approx(
+        kp * (0.11 - 0.10) - kv * 0.50, abs=1.0e-5
+    )
