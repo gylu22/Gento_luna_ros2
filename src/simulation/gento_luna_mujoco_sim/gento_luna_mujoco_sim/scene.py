@@ -207,7 +207,50 @@ def _add_cuboids(world: ET.Element, scene: Mapping[str, Any]) -> None:
             )
 
 
-def load_model_with_scene(mujoco: Any, model_path: str | Path, scene_path: str | Path):
+def _apply_floating_base(
+    root: ET.Element,
+    world: ET.Element,
+    *,
+    wheel_brake_kp: float,
+    wheel_brake_kv: float,
+    base_initial_z_m: float = -0.0115,
+) -> None:
+    """Add a 6-DOF freejoint to ``base_Link`` and enable wheel parking brakes."""
+    base_body = next(
+        (body for body in world.findall("body") if body.get("name") == "base_Link"),
+        None,
+    )
+    if base_body is None:
+        raise ValueError("MuJoCo model has no base_Link body for floating_base")
+    if base_body.find("freejoint") is None:
+        freejoint = ET.Element("freejoint", name="base_free_joint")
+        base_body.insert(0, freejoint)
+    base_body.set("pos", _numbers([0.0, 0.0, base_initial_z_m]))
+
+    for joint in base_body.iter("joint"):
+        name = joint.get("name", "")
+        if "wheel_joint" in name:
+            joint.set("actuatorfrcrange", "-100 100")
+
+    actuator = root.find("actuator")
+    if actuator is not None:
+        for act in actuator:
+            name = act.get("name", "")
+            if "wheel_joint" in name:
+                act.set("kp", str(float(wheel_brake_kp)))
+                act.set("kv", str(float(wheel_brake_kv)))
+                act.set("forcerange", "-100 100")
+
+
+def load_model_with_scene(
+    mujoco: Any,
+    model_path: str | Path,
+    scene_path: str | Path,
+    *,
+    floating_base: bool = False,
+    wheel_brake_kp: float = 500.0,
+    wheel_brake_kv: float = 30.0,
+):
     """Compile the checked-in robot MJCF together with the shared YAML world."""
     resolved_model = Path(model_path).expanduser().resolve()
     scene = load_world_scene(scene_path)
@@ -218,6 +261,13 @@ def load_model_with_scene(mujoco: Any, model_path: str | Path, scene_path: str |
     world = root.find("worldbody")
     if world is None:
         raise ValueError(f"MuJoCo model has no worldbody: {resolved_model}")
+    if floating_base:
+        _apply_floating_base(
+            root,
+            world,
+            wheel_brake_kp=wheel_brake_kp,
+            wheel_brake_kv=wheel_brake_kv,
+        )
     _apply_environment(root, world, scene)
     _add_cuboids(world, scene)
     xml = ET.tostring(root, encoding="unicode")

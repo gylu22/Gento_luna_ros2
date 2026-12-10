@@ -5,6 +5,14 @@
     command_timeout_sec: 0.5
     enable_viewer: false
     enable_dynamics_feedforward: true
+    floating_base: true
+    wheel_brake_kp: 500.0
+    wheel_brake_kv: 30.0
+    tipping_warning_tilt_rad: 0.05
+    tipping_abort_tilt_rad: 0.20
+    wheel_contact_min_force_n: 5.0
+    wheel_liftoff_duration_sec: 0.1
+    com_margin_warning_m: 0.03
     grasp_contact_duration_sec: 0.1
     grasp_contact_min_force_n: 0.1
     grasp_slip_position_tolerance_m: 0.015

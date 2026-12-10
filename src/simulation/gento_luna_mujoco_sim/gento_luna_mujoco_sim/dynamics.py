@@ -76,3 +76,11 @@ class PinocchioDynamics:
         self._q[self._pin_q_idx] = mujoco_qpos[self._mj_qpos_idx]
         self._v[self._pin_v_idx] = mujoco_qvel[self._mj_dof_idx]
         return self._pin.nonLinearEffects(self._model, self._data, self._q, self._v)
+
+    def center_of_mass(self, mujoco_qpos: np.ndarray) -> np.ndarray:
+        """Return the 3D robot center of mass in ``base_Link`` coordinates."""
+        self._q[self._pin_q_idx] = mujoco_qpos[self._mj_qpos_idx]
+        return np.asarray(
+            self._pin.centerOfMass(self._model, self._data, self._q),
+            dtype=float,
+        )

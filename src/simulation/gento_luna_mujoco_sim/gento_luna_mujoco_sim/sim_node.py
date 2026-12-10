@@ -29,6 +29,7 @@ from .gripper_controller import GripperController
 from .grasp_contact import GraspContactMonitor
 from .object_attachment import relative_pose
 from .scene import load_model_with_scene, load_world_scene
+from .stability import TippingMonitor
 
 
 def time_message(seconds: float) -> Time:
@@ -69,6 +70,14 @@ class MujocoSimNode(Node):
         self.declare_parameter("grasp_slip_position_tolerance_m", 0.015)
         self.declare_parameter("grasp_slip_orientation_tolerance_rad", 0.2)
         self.declare_parameter("enable_dynamics_feedforward", True)
+        self.declare_parameter("floating_base", False)
+        self.declare_parameter("wheel_brake_kp", 500.0)
+        self.declare_parameter("wheel_brake_kv", 30.0)
+        self.declare_parameter("tipping_warning_tilt_rad", 0.05)
+        self.declare_parameter("tipping_abort_tilt_rad", 0.20)
+        self.declare_parameter("wheel_contact_min_force_n", 5.0)
+        self.declare_parameter("wheel_liftoff_duration_sec", 0.1)
+        self.declare_parameter("com_margin_warning_m", 0.03)
         self.declare_parameter(
             "initial_joint_names",
             descriptor=ParameterDescriptor(type=ParameterType.PARAMETER_STRING_ARRAY),
@@ -86,7 +95,15 @@ class MujocoSimNode(Node):
         world_config = Path(self.get_parameter("world_config").value).expanduser()
         if not model_path.is_file():
             raise FileNotFoundError(f"MuJoCo model does not exist: {model_path}")
-        self._model = load_model_with_scene(mujoco, model_path, world_config)
+        self._floating_base = bool(self.get_parameter("floating_base").value)
+        self._model = load_model_with_scene(
+            mujoco,
+            model_path,
+            world_config,
+            floating_base=self._floating_base,
+            wheel_brake_kp=float(self.get_parameter("wheel_brake_kp").value),
+            wheel_brake_kv=float(self.get_parameter("wheel_brake_kv").value),
+        )
         self._data = mujoco.MjData(self._model)
         scene = load_world_scene(world_config)
         self._dynamic_objects = {
@@ -138,10 +155,14 @@ class MujocoSimNode(Node):
         self._gripper_joints = {
             f"Arm_{side}{index}_Joint" for side in ("L", "R") for index in (10, 11)
         }
+        self._wheel_joints = {
+            binding.name for binding in self._bindings if "wheel_joint" in binding.name
+        }
         self._velocity_targets: dict[int, float] = {
             binding.actuator_id: 0.0
             for binding in self._actuated
             if binding.name not in self._gripper_joints
+            and binding.name not in self._wheel_joints
         }
         self._dynamics: PinocchioDynamics | None = None
         self._ff_actuators: tuple[tuple[int, float, int], ...] = ()
@@ -160,7 +181,38 @@ class MujocoSimNode(Node):
                 )
                 for binding in self._actuated
                 if binding.name not in self._gripper_joints
+                and binding.name not in self._wheel_joints
             )
+        self._base_body_id = mujoco.mj_name2id(
+            self._model, mujoco.mjtObj.mjOBJ_BODY, "base_Link"
+        )
+        self._wheel_bodies = {
+            label: mujoco.mj_name2id(
+                self._model, mujoco.mjtObj.mjOBJ_BODY, f"{label}_wheel_Link_2"
+            )
+            for label in ("front_left", "front_right", "rear_left", "rear_right")
+        }
+        self._wheel_body_to_label = {
+            body_id: label
+            for label, body_id in self._wheel_bodies.items()
+            if body_id >= 0
+        }
+        self._latest_wheel_forces: dict[str, float] = {
+            label: 0.0 for label in self._wheel_bodies
+        }
+        self._tipping_monitor = TippingMonitor(
+            tilt_warning_rad=float(self.get_parameter("tipping_warning_tilt_rad").value),
+            tilt_tipping_rad=float(self.get_parameter("tipping_abort_tilt_rad").value),
+            wheel_contact_min_force_n=float(
+                self.get_parameter("wheel_contact_min_force_n").value
+            ),
+            wheel_liftoff_duration_sec=float(
+                self.get_parameter("wheel_liftoff_duration_sec").value
+            ),
+            com_margin_warning_m=float(
+                self.get_parameter("com_margin_warning_m").value
+            ),
+        )
         self._apply_dynamics_feedforward()
         mujoco.mj_forward(self._model, self._data)
         self._finger_pairs = {
@@ -321,6 +373,7 @@ class MujocoSimNode(Node):
 
     def _reset_callback(self, _: Trigger.Request, response: Trigger.Response):
         self._grasp_contacts.clear()
+        self._tipping_monitor.reset()
         for gripper in self._grippers:
             gripper.reset()
         self._mujoco.mj_resetData(self._model, self._data)
@@ -454,6 +507,7 @@ class MujocoSimNode(Node):
             self._apply_dynamics_feedforward()
             self._mujoco.mj_step(self._model, self._data)
             self._update_grasp_contacts()
+        self._update_stability_monitor()
         self._publish_state()
         if self._viewer is not None:
             if self._viewer.is_running():
@@ -466,16 +520,50 @@ class MujocoSimNode(Node):
         import numpy as np
 
         contacts = []
+        wheel_forces = {label: 0.0 for label in self._wheel_bodies}
         force = np.zeros(6)
         for index in range(self._data.ncon):
             contact = self._data.contact[index]
             self._mujoco.mj_contactForce(self._model, self._data, index, force)
-            contacts.append((int(self._model.geom_bodyid[contact.geom1]),
-                             int(self._model.geom_bodyid[contact.geom2]),
-                             float(force[0])))
+            body1 = int(self._model.geom_bodyid[contact.geom1])
+            body2 = int(self._model.geom_bodyid[contact.geom2])
+            normal_force = float(force[0])
+            contacts.append((body1, body2, normal_force))
+            if body1 == 0 and body2 in self._wheel_body_to_label:
+                wheel_forces[self._wheel_body_to_label[body2]] += max(0.0, normal_force)
+            elif body2 == 0 and body1 in self._wheel_body_to_label:
+                wheel_forces[self._wheel_body_to_label[body1]] += max(0.0, normal_force)
+        self._latest_wheel_forces = wheel_forces
         self._grasp_contacts.update(
             float(self._data.time), contacts, self._finger_pairs, self._dynamic_objects
         )
+
+    def _update_stability_monitor(self) -> None:
+        if not self._floating_base or self._base_body_id < 0:
+            return
+        com_xy = (
+            self._dynamics.center_of_mass(self._data.qpos)[:2]
+            if self._dynamics is not None
+            else None
+        )
+        snapshot = self._tipping_monitor.update(
+            float(self._data.time),
+            self._data.xquat[self._base_body_id],
+            self._latest_wheel_forces,
+            com_xy,
+        )
+        if snapshot.tipped:
+            self.get_logger().error(
+                f"TIPPING DETECTED: {snapshot.reason}; "
+                f"wheel_fz={snapshot.wheel_normal_forces_n}",
+                throttle_duration_sec=1.0,
+            )
+        elif snapshot.warning:
+            self.get_logger().warning(
+                f"stability warning: {snapshot.reason}; "
+                f"wheel_fz={snapshot.wheel_normal_forces_n}",
+                throttle_duration_sec=1.0,
+            )
 
     def _publish_state(self) -> None:
         stamp = time_message(float(self._data.time))
