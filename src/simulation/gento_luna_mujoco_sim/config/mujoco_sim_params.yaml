@@ -4,6 +4,7 @@
     realtime_factor: 1.0
     command_timeout_sec: 0.5
     enable_viewer: false
+    enable_dynamics_feedforward: true
     grasp_contact_duration_sec: 0.1
     grasp_contact_min_force_n: 0.1
     grasp_slip_position_tolerance_m: 0.015

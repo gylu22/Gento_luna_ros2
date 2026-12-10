@@ -124,7 +124,7 @@ def test_grasp_temporarily_configures_inactive_tool(hold) -> None:
     grasp_kwargs = {}
 
     def plan_grasp(*args, **kwargs):
-        grasp_kwargs.update(kwargs)
+        grasp_kwargs["hold"] = args[-1]
         return approach_failed
 
     backend._planner = SimpleNamespace(
@@ -132,6 +132,7 @@ def test_grasp_temporarily_configures_inactive_tool(hold) -> None:
         plan_grasp=plan_grasp,
     )
     backend._make_grasp_goal = lambda *args: "goal"
+    backend._plan_grasp_approach = plan_grasp
     backend.make_joint_state = lambda positions: positions
     tracking = []
     backend._set_tool_pose_tracking = (
@@ -151,7 +152,7 @@ def test_grasp_temporarily_configures_inactive_tool(hold) -> None:
     )
 
     assert result is approach_failed
-    assert grasp_kwargs["plan_approach_to_grasp"] is False
+    assert grasp_kwargs["hold"] is hold
     assert tracking == [
         ("Arm_R_Finger_TCP", hold),
         ("Arm_R_Finger_TCP", True),
@@ -161,6 +162,7 @@ def test_grasp_temporarily_configures_inactive_tool(hold) -> None:
 @pytest.mark.parametrize("hold", [False, True])
 def test_cartesian_path_forwards_hold_policy(hold) -> None:
     backend = CuroboBackend.__new__(CuroboBackend)
+    backend._free_arm_plan_trials = 1
     joint_names = (
         [f"Gento_Luna_Leg_J{index}_Joint" for index in range(1, 7)]
         + [f"Joint{index}_L" for index in range(1, 8)]
@@ -243,6 +245,7 @@ def test_grasp_insertion_policy_and_collision_restore(hold, raises) -> None:
     backend._set_tool_pose_tracking = MagicMock()
     backend._approach_end_positions = lambda result: [0.1] * len(planner.joint_names)
     result = planner.plan_grasp.return_value
+    backend._plan_grasp_approach = MagicMock(return_value=result)
     result.approach_success.any.return_value.item.return_value = True
     result.goalset_index.reshape.return_value.__getitem__.return_value.item.return_value = 0
     insertion = MagicMock()
@@ -268,5 +271,76 @@ def test_grasp_insertion_policy_and_collision_restore(hold, raises) -> None:
     call = backend.plan_pose_waypoints.call_args
     assert call.kwargs["hold_inactive_arm"] is hold
     assert call.args[0] == [0.1] * len(planner.joint_names)
-    planner.enable_link_collision.assert_called_once_with(["finger"])
+    planner.enable_link_collision.assert_not_called()
+    planner.disable_link_collision.assert_not_called()
     assert backend._set_tool_pose_tracking.call_args.kwargs == {"enabled": True}
+
+
+def test_approach_offset_never_changes_hold_target(monkeypatch):
+    import sys
+    import numpy as np
+
+    class Pose:
+        def __init__(self, values):
+            self.position = np.array(values[:3])
+            self.quaternion = np.array(values[3:])
+
+        @staticmethod
+        def from_list(values, **kwargs):
+            return Pose(values)
+
+        def multiply(self, other):
+            return Pose([*(self.position + other.position), *other.quaternion])
+
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(tensor=lambda *a, **k: False))
+    monkeypatch.setitem(sys.modules, 'curobo.motion_planner', SimpleNamespace(
+        GraspPlanResult=lambda: SimpleNamespace()))
+    monkeypatch.setitem(sys.modules, 'curobo.types', SimpleNamespace(Pose=Pose))
+    backend = CuroboBackend.__new__(CuroboBackend)
+    ik = MagicMock()
+    ik.success.any.return_value.item.return_value = True
+    ik.goalset_index.clone.return_value.reshape.return_value.__getitem__.return_value.item.return_value = 0
+    backend._planner = SimpleNamespace(
+        ik_solver=SimpleNamespace(solve_goalset=lambda *a, **k: ik),
+        default_joint_state=SimpleNamespace(device_cfg=None),
+    )
+    backend.make_joint_state = lambda p: SimpleNamespace(device='cpu')
+    backend._make_grasp_goal = lambda *a: None
+    right = [0.2, -0.4, 1.1, 1, 0, 0, 0]
+    backend.compute_tool_poses = lambda p: {'Arm_R_Finger_TCP': right.copy()}
+    backend._prefer_nearby_plan = lambda solve, *a: solve()
+    captured = {}
+
+    def plan(start, targets):
+        captured.update(targets)
+        return None
+
+    backend.plan_pose = plan
+    backend._plan_grasp_approach([], 'Arm_L_Finger_TCP',
+                                 [[0.8, 0.2, 0.73, 1, 0, 0, 0]],
+                                 'z', 0.15, False, True)
+    assert captured['Arm_R_Finger_TCP'] == right
+    assert captured['Arm_L_Finger_TCP'][:3] == pytest.approx([0.8, 0.2, 0.88])
+
+
+def test_free_arm_path_ranking_is_soft_and_prefers_less_inactive_motion():
+    import numpy as np
+    backend = CuroboBackend.__new__(CuroboBackend)
+    names = ([f'Gento_Luna_Leg_J{i}_Joint' for i in range(1, 7)]
+             + [f'Joint{i}_L' for i in range(1, 8)]
+             + [f'Joint{i}_R' for i in range(1, 8)]
+             + ['Head_J1_joint', 'Head_J2_Joint'])
+    backend._planner = SimpleNamespace(joint_names=names)
+    backend._free_arm_plan_trials = 2
+    backend._free_arm_motion_weight = 10
+    results = []
+    for left, right in [(0.1, 2.0), (2.0, 0.1)]:
+        q = np.array([[0]*6 + [left]*7 + [right]*7 + [0, 0]])
+        path = SimpleNamespace(joint_names=names, position=q)
+        result = MagicMock()
+        result.success.any.return_value.item.return_value = True
+        result.get_interpolated_plan.return_value = path
+        result.clone.return_value = result
+        results.append(result)
+    solve = MagicMock(side_effect=results)
+    assert backend._prefer_nearby_plan(solve, [0]*22, 'Arm_L_Finger_TCP', False) is results[1]

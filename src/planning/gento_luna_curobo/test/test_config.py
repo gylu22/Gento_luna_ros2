@@ -63,11 +63,12 @@ WORLD_SCENE = (
 def test_world_scene_is_converted_to_curobo_schema():
     scene = load_curobo_scene(WORLD_SCENE, "base_Link")
     assert set(scene) == {"cuboid"}
-    assert len(scene["cuboid"]) == 13
+    source = yaml.safe_load(WORLD_SCENE.read_text())
+    assert set(scene["cuboid"]) == {item["name"] for item in source["cuboid"]}
     assert scene["cuboid"]["target_cube"]["dims"] == [0.06, 0.06, 0.06]
     assert scene["cuboid"]["target_cube"]["pose"][:3] == [0.80, 0.20, 0.73]
     assert set(scene["cuboid"]["left_table_top"]) == {"dims", "pose"}
-    assert scene["cuboid"]["bin_left"]["pose"][3:] == [1.0, 0.0, 0.0, 0.0]
+    assert scene["cuboid"]["bin_bottom"]["pose"][3:] == [1.0, 0.0, 0.0, 0.0]
 
 
 def test_world_scene_rejects_the_removed_base_footprint_frame():

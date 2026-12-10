@@ -52,3 +52,20 @@ def test_lost_contact_sets_failure_and_requests_scene_cleanup():
     assert not state.object_attached
     assert node._guard_request is None
     assert node._call_attachment.call_count == 2
+
+
+def test_insertion_replans_from_current_state():
+    node = MagicMock()
+    node.get_parameter.return_value = SimpleNamespace(value=0.005)
+    node._send_action.return_value = SimpleNamespace(success=True)
+    request = SimpleNamespace(tool_frame='Arm_L_Finger_TCP', hold_inactive_arm=True,
+                              grasp_path_position_tolerance=0.02,
+                              grasp_path_orientation_tolerance=0.1, request_id='check')
+    from geometry_msgs.msg import PoseStamped
+    target = PoseStamped()
+    GraspTaskCoordinatorNode._insertion_plan(node, request, target, MagicMock())
+    goal = node._send_action.call_args.args[1]
+    assert goal.use_current_state
+    assert goal.hold_inactive_arm
+    assert goal.waypoints == [target]
+    assert goal.phase_name == 'grasp_insertion_from_measured_state'

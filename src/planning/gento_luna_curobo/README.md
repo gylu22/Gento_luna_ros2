@@ -1,5 +1,30 @@
 # gento_luna_curobo
 
+## Grasp planning corrections (no-wall validation)
+
+The ROS `plan_grasp_motion` interface is retained. Its backend explicitly calls
+public goalset IK and pose planning rather than the library `plan_grasp`: only
+the active TCP receives the approach offset, while a held TCP keeps its measured
+target. Cartesian insertion uses the full robot collision model, including both
+fingers. Legacy `*_grasp_contact_links` parameters no longer disable whole-link
+collision; target-object preparation remains the existing world-obstacle exclusion.
+This exclusion is not pair-specific: other links versus that target still need
+physical validation. Environment obstacles, especially bin_bottom, remain enabled.
+
+Free-arm requests soft-rank up to `free_arm_plan_trials` successful plans by
+mean squared joint excursion from the stage start. Inactive-arm contributions
+use `free_arm_motion_weight`; no travel bound or workspace restriction is added.
+This is best-of-N selection, NOT a new optimizer penalty, and does not guarantee
+the arm stays in front of the body. Each selected result is cloned before solver
+buffers are reused. Set trials=1 for the original single-result selection.
+
+The returned insertion is a feasibility preview. The manipulation coordinator
+replans insertion from measured state after successful approach execution.
+Run `test/no_wall_grasp_smoke.py` with pt210 after sourcing the workspace; it
+refuses scenes with bin walls, tests hold/free modes on the actual GPU, checks
+MuJoCo bin penetration along sampled trajectories, and performs headless PD replay.
+PD replay is diagnostic, not the ROS action execution/complete grasp acceptance test.
+
 This package is the boundary between ROS 2 and the installed CuRobo v2
 development package. The validated `config/gento_luna.yml` remains the source
 of truth for CuRobo joint order and tool frames. The shared collision world is

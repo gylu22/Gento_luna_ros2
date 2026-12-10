@@ -16,6 +16,8 @@
     single_arm_ik_candidates: 32
     inactive_arm_max_delta_rad: 0.35
     inactive_arm_distance_weight: 10.0
+    free_arm_plan_trials: 4
+    free_arm_motion_weight: 10.0
     body_distance_weight: 5.0
     head_distance_weight: 10.0
     posture_aware_pose_fallback: true

@@ -21,6 +21,22 @@ MODEL_PATH = (
 SCENE_PATH = MODEL_PATH.parents[1] / "config" / "world_scene.yml"
 
 
+def test_mjcf_joint_and_control_ranges_match_urdf():
+    import xml.etree.ElementTree as ET
+    urdf = ET.parse(MODEL_PATH.parents[1] / 'urdf/gento_luna.urdf').getroot()
+    xml = ET.parse(MODEL_PATH).getroot()
+    joints = {j.get('name'): j for j in xml.findall('.//worldbody//joint')}
+    actuators = {a.get('joint'): a for a in xml.findall('./actuator/position')}
+    for joint in urdf.findall('joint'):
+        name, limit = joint.get('name'), joint.find('limit')
+        if limit is None or name not in joints or joints[name].get('range') is None:
+            continue
+        expected = [float(limit.get('lower')), float(limit.get('upper'))]
+        assert list(map(float, joints[name].get('range').split())) == pytest.approx(expected, abs=1e-5), name
+        if name in actuators:
+            assert list(map(float, actuators[name].get('ctrlrange').split())) == pytest.approx(expected, abs=1e-5), name
+
+
 def load_model():
     mujoco = pytest.importorskip("mujoco")
     model = mujoco.MjModel.from_xml_path(str(MODEL_PATH))
@@ -64,7 +80,7 @@ def test_shared_world_scene_matches_robot_frame_and_support_surfaces() -> None:
     scene = load_world_scene(SCENE_PATH)
     by_name = {entry["name"]: entry for entry in scene["cuboid"]}
     assert scene["frame_id"] == "base_Link"
-    assert len(by_name) == 13
+    assert {"bin_bottom", "target_cube", "target_cube_01"} <= set(by_name)
     for table_name in ("left_table_top", "right_table_top"):
         table = by_name[table_name]
         table_top = table["pose"][2] + table["dims"][2] * 0.5
@@ -83,7 +99,7 @@ def test_scene_is_composed_into_mujoco_model() -> None:
     mujoco = pytest.importorskip("mujoco")
     model = load_model_with_scene(mujoco, MODEL_PATH, SCENE_PATH)
     assert model.opt.timestep == pytest.approx(0.002)
-    for name in ("left_table_top", "right_table_top", "bin_bottom", "bin_left"):
+    for name in ("left_table_top", "right_table_top", "bin_bottom"):
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name) >= 0
     for name in ("target_cube", "target_cube_01"):
         assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name) >= 0

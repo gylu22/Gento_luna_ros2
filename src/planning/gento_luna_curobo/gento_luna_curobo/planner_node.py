@@ -89,6 +89,8 @@ class CuroboPlannerNode(Node):
         self.declare_parameter("single_arm_ik_candidates", 32)
         self.declare_parameter("inactive_arm_max_delta_rad", 0.35)
         self.declare_parameter("inactive_arm_distance_weight", 10.0)
+        self.declare_parameter("free_arm_plan_trials", 2)
+        self.declare_parameter("free_arm_motion_weight", 10.0)
         self.declare_parameter("body_distance_weight", 5.0)
         self.declare_parameter("head_distance_weight", 10.0)
         self.declare_parameter("posture_aware_pose_fallback", True)
@@ -166,6 +168,8 @@ class CuroboPlannerNode(Node):
             return value if value > 0 else None
 
         options = PlannerOptions(
+            free_arm_plan_trials=int(self.get_parameter("free_arm_plan_trials").value),
+            free_arm_motion_weight=float(self.get_parameter("free_arm_motion_weight").value),
             num_ik_seeds=optional_positive("num_ik_seeds"),
             num_trajopt_seeds=optional_positive("num_trajopt_seeds"),
             random_seed=int(self.get_parameter("random_seed").value),

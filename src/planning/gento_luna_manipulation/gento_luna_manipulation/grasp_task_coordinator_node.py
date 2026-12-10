@@ -8,6 +8,7 @@ import time
 from typing import Any, Callable, Sequence
 
 from control_msgs.action import FollowJointTrajectory, GripperCommand
+from control_msgs.msg import JointTolerance
 from action_msgs.msg import GoalStatus
 from gento_luna_interfaces.action import (
     GraspObject,
@@ -72,6 +73,9 @@ class GraspTaskCoordinatorNode(Node):
         self.declare_parameter("gripper_timeout_sec", 8.0)
         self.declare_parameter("gripper_settle_sec", 0.3)
         self.declare_parameter("grasp_check_period_sec", 0.1)
+        self.declare_parameter("approach_goal_tolerance_rad", 0.02)
+        self.declare_parameter("insertion_final_position_tolerance_m", 0.005)
+        self.declare_parameter("insertion_final_orientation_tolerance_rad", 0.05)
         self.declare_parameter("left_gripper_action", "left_gripper/gripper_command")
         self.declare_parameter("right_gripper_action", "right_gripper/gripper_command")
         self._validate_parameters()
@@ -157,6 +161,8 @@ class GraspTaskCoordinatorNode(Node):
             "service_timeout_sec",
             "gripper_max_effort_n", "gripper_timeout_sec", "gripper_settle_sec",
             "grasp_check_period_sec",
+            "approach_goal_tolerance_rad", "insertion_final_position_tolerance_m",
+            "insertion_final_orientation_tolerance_rad",
         ):
             value = float(self.get_parameter(name).value)
             if not math.isfinite(value) or value <= 0.0:
@@ -367,6 +373,12 @@ class GraspTaskCoordinatorNode(Node):
     ) -> None:
         request = FollowJointTrajectory.Goal()
         request.trajectory = trajectory
+        if label == "approach trajectory":
+            request.goal_tolerance = [
+                JointTolerance(name=name, position=float(
+                    self.get_parameter("approach_goal_tolerance_rad").value
+                )) for name in trajectory.joint_names
+            ]
         result = self._send_action(
             self._trajectory_executor,
             request,
@@ -706,6 +718,32 @@ class GraspTaskCoordinatorNode(Node):
             )
         return result
 
+    def _insertion_plan(self, request, selected_pose, goal_handle):
+        """Replan the straight insertion from fresh measured state after approach."""
+        goal = PlanCartesianPath.Goal()
+        goal.use_current_state = True
+        goal.tool_frame = request.tool_frame
+        goal.hold_inactive_arm = request.hold_inactive_arm
+        goal.waypoints = [selected_pose]
+        goal.path_position_tolerance = request.grasp_path_position_tolerance
+        goal.path_orientation_tolerance = request.grasp_path_orientation_tolerance
+        goal.final_position_tolerance = float(self.get_parameter(
+            "insertion_final_position_tolerance_m").value)
+        goal.final_orientation_tolerance = float(self.get_parameter(
+            "insertion_final_orientation_tolerance_rad").value)
+        goal.track_orientation = True
+        goal.request_id = request.request_id
+        goal.phase_name = "grasp_insertion_from_measured_state"
+        result = self._send_action(
+            self._cartesian_planner, goal,
+            float(self.get_parameter("planning_timeout_sec").value),
+            goal_handle, "measured-state insertion planning",
+            GraspObject.Result.GRASP_PLANNING_FAILED,
+        )
+        if not result.success:
+            raise TaskFailure(GraspObject.Result.GRASP_PLANNING_FAILED, result.message)
+        return result
+
     def _result(
         self,
         goal_handle: Any,
@@ -796,6 +834,12 @@ class GraspTaskCoordinatorNode(Node):
                 grasp.approach_trajectory, goal_handle, "approach trajectory"
             )
             self._feedback(
+                goal_handle, GraspObject.Feedback.PHASE_PLANNING_GRASP,
+                "planning_insertion", "replanning insertion from measured approach endpoint",
+                0.40, False,
+            )
+            insertion = self._insertion_plan(request, selected_pose, goal_handle)
+            self._feedback(
                 goal_handle,
                 GraspObject.Feedback.PHASE_EXECUTING_INSERTION,
                 "executing_insertion",
@@ -804,7 +848,7 @@ class GraspTaskCoordinatorNode(Node):
                 False,
             )
             self._execute_trajectory(
-                grasp.insertion_trajectory, goal_handle, "insertion trajectory"
+                insertion.trajectory, goal_handle, "insertion trajectory"
             )
             self._command_gripper(request, goal_handle, opening=False)
 

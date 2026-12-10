@@ -204,12 +204,12 @@
         <geom name="Gento_Luna_Leg_J1_Link_col0" class="collision" type="capsule" size="0.070124999 0.070337504" pos="0 0.077749997 0" quat="0.70710678 0.70710678 0 0" />
         <body name="Gento_Luna_Leg_J2_Link" pos="0 0.165 0" quat="0.70710548 0 -0.70710808 0">
           <inertial pos="0.00164163 0.20480598 0.00707016" mass="7.2213119" fullinertia="0.13625794 0.02626537 0.1341894 0.0002198 -5.379e-05 0.00455997" />
-          <joint name="Gento_Luna_Leg_J2_Joint" armature="0.14832" damping="0.002158" frictionloss="1.70695" range="-0.17453293 1.5707963" actuatorfrcrange="-217 217" />
+          <joint name="Gento_Luna_Leg_J2_Joint" armature="0.14832" damping="0.002158" frictionloss="1.70695" range="-1.570796327 1.570796327" actuatorfrcrange="-217 217" />
           <geom name="Gento_Luna_Leg_J2_Link_visual" class="visual" mesh="Gento_Luna_Leg_J2_Link" pos="0 0 0" quat="1 0 0 0" />
           <geom name="Gento_Luna_Leg_J2_Link_col0" class="collision" type="capsule" size="0.074055806 0.11974181" pos="0 0.14999878 0" quat="0.70710678 0.70710678 0 0" />
           <body name="Gento_Luna_Leg_J3_Link" pos="0 0.3 0" quat="1 0 0 0">
             <inertial pos="-0.00357006 0.14573557 -0.00024996" mass="4.6712167" fullinertia="0.0982139 0.03054277 0.08828479 0.00087722 -4.61e-06 2.818e-05" />
-            <joint name="Gento_Luna_Leg_J3_Joint" armature="2.9184" damping="0.003221" frictionloss="1.449" range="-2.443461 0.17453293" actuatorfrcrange="-217 217" />
+            <joint name="Gento_Luna_Leg_J3_Joint" armature="2.9184" damping="0.003221" frictionloss="1.449" range="-2.443460953 1.047197551" actuatorfrcrange="-217 217" />
             <geom name="Gento_Luna_Leg_J3_Link_visual" class="visual" mesh="Gento_Luna_Leg_J3_Link" pos="0 0 0" quat="1 0 0 0" />
             <geom name="Gento_Luna_Leg_J3_Link_col0" class="collision" type="capsule" size="0.076478988 0.11732101" pos="0 0.14999999 0" quat="0.70710678 0.70710678 0 0" />
             <body name="Gento_Luna_Leg_J4_Link" pos="0 0.3 0" quat="1 0 0 0">
@@ -398,7 +398,7 @@
                     <geom name="Head_J1_Link_col0" class="collision" type="cylinder" size="0.044573095 0.06058684" pos="-1.8626451e-08 -0.015320571 -0.01682131" />
                     <body name="Head_J2_Link" pos="0 0 0" quat="0.70710548 -0.70710808 0 0">
                       <inertial pos="0.00747095849665602 0.616397629334595 0" mass="2.2" fullinertia="0.00768053 0.00961263 0.00660884 8.38e-06 0.00110945 2.98e-06" />
-                      <joint name="Head_J2_Joint" armature="0.088" range="-0.43633231 0.43633231" actuatorfrcrange="-18 18" />
+                      <joint name="Head_J2_Joint" armature="0.088" range="-0.523599 0.488692" actuatorfrcrange="-18 18" />
                       <geom name="Head_J2_Link_visual" class="visual" mesh="Head_J2_Link" pos="0 0 0" quat="1 0 0 0" />
                       <geom name="Head_J2_Link_col0" class="collision" type="cylinder" size="0.076126434 0.09030968" pos="0.044680402 -0.049889252 -4.6938658e-06" quat="0.70710678 0.70710678 0 0" />
                       <body name="Head_Depth_Carema_Link" pos="0.12985 -0.10988 0.047247" quat="0.17702606 -0.68458811 -0.17702857 -0.68458876">
@@ -566,10 +566,10 @@
     <position name="act_rear_right_wheel_joint_1" joint="rear_right_wheel_joint_1" kp="4.6031586" kv="0.4884103" ctrlrange="-2.967 2.967" forcerange="-100 100" />
     <position name="act_rear_right_wheel_joint_2" joint="rear_right_wheel_joint_2" kp="4.891672" kv="0.51902252" ctrlrange="-2.967 2.967" forcerange="-100 100" />
     <position name="act_Gento_Luna_Leg_J1_Joint" joint="Gento_Luna_Leg_J1_Joint" kp="18260.8" kv="1937.531" ctrlrange="-0.19198622 0.19198622" forcerange="-217 217" />
-    <position name="act_Gento_Luna_Leg_J2_Joint" joint="Gento_Luna_Leg_J2_Joint" kp="12901.759" kv="1368.9192" ctrlrange="-0.17453293 1.5707963" forcerange="-217 217" />
-    <position name="act_Gento_Luna_Leg_J3_Joint" joint="Gento_Luna_Leg_J3_Joint" kp="6216.2444" kv="659.56401" ctrlrange="-2.443461 0.17453293" forcerange="-217 217" />
-    <position name="act_Gento_Luna_Leg_J4_Joint" joint="Gento_Luna_Leg_J4_Joint" kp="2449.186" kv="259.86671" ctrlrange="-1.9198622 0.95993109" forcerange="-108 108" />
-    <position name="act_Gento_Luna_Leg_J5_Joint" joint="Gento_Luna_Leg_J5_Joint" kp="2710.413" kv="287.58375" ctrlrange="-0.52359878 0.52359878" forcerange="-108 108" />
+    <position name="act_Gento_Luna_Leg_J2_Joint" joint="Gento_Luna_Leg_J2_Joint" kp="12901.759" kv="1368.9192" ctrlrange="-1.570796327 1.570796327" forcerange="-217 217" />
+    <position name="act_Gento_Luna_Leg_J3_Joint" joint="Gento_Luna_Leg_J3_Joint" kp="6216.2444" kv="659.56401" ctrlrange="-2.443460953 1.047197551" forcerange="-217 217" />
+    <position name="act_Gento_Luna_Leg_J4_Joint" joint="Gento_Luna_Leg_J4_Joint" kp="6000.0" kv="260.0" ctrlrange="-1.9198622 0.95993109" forcerange="-108 108" />
+    <position name="act_Gento_Luna_Leg_J5_Joint" joint="Gento_Luna_Leg_J5_Joint" kp="5000.0" kv="288.0" ctrlrange="-0.52359878 0.52359878" forcerange="-108 108" />
     <position name="act_Gento_Luna_Leg_J6_Joint" joint="Gento_Luna_Leg_J6_Joint" kp="1932.1127" kv="205.00352" ctrlrange="-2.9670597 2.9670597" forcerange="-108 108" />
     <position name="act_Joint1_R" joint="Joint1_R" kp="2977.1345" kv="118.45642" ctrlrange="-3.0194 3.0194" forcerange="-42 42" />
     <position name="act_Joint2_R" joint="Joint2_R" kp="4185.9175" kv="166.55237" ctrlrange="-1.919862 1.919862" forcerange="-22 22" />
@@ -588,6 +588,6 @@
     <position name="act_Joint7_L" joint="Joint7_L" kp="250.0" kv="2.5" ctrlrange="-1.5708 1.5708" forcerange="-5.5 5.5" />
     <position name="act_Arm_L10_Joint" joint="Arm_L10_Joint" kp="20000" kv="300" ctrlrange="0 0.04" forcerange="-30 30" />
     <position name="act_Head_J1_joint" joint="Head_J1_joint" kp="432.82532" kv="5.5109032" ctrlrange="-1.5707963 1.5707963" forcerange="-18 18" />
-    <position name="act_Head_J2_Joint" joint="Head_J2_Joint" kp="4000" kv="200" ctrlrange="-0.43633231 0.43633231" forcerange="-18 18" />
+    <position name="act_Head_J2_Joint" joint="Head_J2_Joint" kp="4000" kv="200" ctrlrange="-0.523599 0.488692" forcerange="-18 18" />
   </actuator>
 </mujoco>

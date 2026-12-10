@@ -19,6 +19,7 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState
 from std_srvs.srv import Trigger
 
+from .dynamics import PinocchioDynamics
 from .model import (
     apply_initial_joint_positions,
     resolve_joint_bindings,
@@ -55,7 +56,9 @@ class MujocoSimNode(Node):
             / "Gento_Luna_V3_0_M6SLite_750_D405GA_Gripper.xml"
         )
         default_scene = description_share / "config" / "world_scene.yml"
+        default_urdf = description_share / "urdf" / "gento_luna.urdf"
         self.declare_parameter("model_path", str(default_model))
+        self.declare_parameter("urdf_path", str(default_urdf))
         self.declare_parameter("world_config", str(default_scene))
         self.declare_parameter("publish_rate_hz", 50.0)
         self.declare_parameter("realtime_factor", 1.0)
@@ -65,6 +68,7 @@ class MujocoSimNode(Node):
         self.declare_parameter("grasp_contact_min_force_n", 0.1)
         self.declare_parameter("grasp_slip_position_tolerance_m", 0.015)
         self.declare_parameter("grasp_slip_orientation_tolerance_rad", 0.2)
+        self.declare_parameter("enable_dynamics_feedforward", True)
         self.declare_parameter(
             "initial_joint_names",
             descriptor=ParameterDescriptor(type=ParameterType.PARAMETER_STRING_ARRAY),
@@ -134,6 +138,31 @@ class MujocoSimNode(Node):
         self._gripper_joints = {
             f"Arm_{side}{index}_Joint" for side in ("L", "R") for index in (10, 11)
         }
+        self._velocity_targets: dict[int, float] = {
+            binding.actuator_id: 0.0
+            for binding in self._actuated
+            if binding.name not in self._gripper_joints
+        }
+        self._dynamics: PinocchioDynamics | None = None
+        self._ff_actuators: tuple[tuple[int, float, int], ...] = ()
+        if bool(self.get_parameter("enable_dynamics_feedforward").value):
+            urdf_path = Path(self.get_parameter("urdf_path").value).expanduser()
+            self._dynamics = PinocchioDynamics(
+                urdf_path,
+                self._bindings,
+                gravity=tuple(float(v) for v in self._model.opt.gravity),
+            )
+            self._ff_actuators = tuple(
+                (
+                    binding.actuator_id,
+                    max(0.0, float(-self._model.actuator_biasprm[binding.actuator_id, 2])),
+                    self._dynamics.pinocchio_velocity_index(binding.name),
+                )
+                for binding in self._actuated
+                if binding.name not in self._gripper_joints
+            )
+        self._apply_dynamics_feedforward()
+        mujoco.mj_forward(self._model, self._data)
         self._finger_pairs = {
             f"Arm_{side}_Finger_TCP": tuple(
                 mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_BODY,
@@ -222,6 +251,20 @@ class MujocoSimNode(Node):
                 binding.qpos_address
             ]
             self._model.actuator_biasprm[binding.actuator_id, 0] = 0.0
+            if hasattr(self, "_velocity_targets") and binding.actuator_id in self._velocity_targets:
+                self._velocity_targets[binding.actuator_id] = 0.0
+        self._apply_dynamics_feedforward()
+
+    def _apply_dynamics_feedforward(self) -> None:
+        """Add Pinocchio nonlinear effects (Coriolis + centrifugal + gravity) to actuator bias."""
+        dynamics = getattr(self, "_dynamics", None)
+        if dynamics is None:
+            return
+        nle = dynamics.nonlinear_effects(self._data.qpos, self._data.qvel)
+        for actuator_id, kv, pin_v_idx in self._ff_actuators:
+            self._model.actuator_biasprm[actuator_id, 0] = (
+                kv * self._velocity_targets[actuator_id] + float(nle[pin_v_idx])
+            )
 
     def _command_callback(self, message: JointState) -> None:
         if len(message.name) != len(message.position):
@@ -265,6 +308,14 @@ class MujocoSimNode(Node):
             self.get_logger().warning(
                 f"ignored joints without position actuators: {unknown}"
             )
+        velocity_iter = (
+            velocities if velocities is not None else [0.0] * len(names)
+        )
+        for name, raw_vel in zip(names, velocity_iter):
+            binding = self._bindings_by_name.get(name)
+            if binding is not None and binding.actuator_id in self._velocity_targets:
+                self._velocity_targets[binding.actuator_id] = float(raw_vel)
+        self._apply_dynamics_feedforward()
         self._last_command_time = time.monotonic()
         self._command_timed_out = False
 
@@ -400,6 +451,7 @@ class MujocoSimNode(Node):
         step_count = int(self._step_accumulator)
         self._step_accumulator -= step_count
         for _ in range(step_count):
+            self._apply_dynamics_feedforward()
             self._mujoco.mj_step(self._model, self._data)
             self._update_grasp_contacts()
         self._publish_state()

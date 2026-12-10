@@ -1,5 +1,11 @@
 # gento_luna_manipulation
 
+Approach execution must satisfy `approach_goal_tolerance_rad` (default 0.02).
+The preview insertion returned by grasp planning is not executed blindly:
+after approach succeeds, `plan_cartesian_path` is called with `use_current_state`
+and the selected grasp pose. A failed replan stops before closing the gripper.
+Final insertion tolerances are configurable separately from path tolerances.
+
 ## Gripper execution and contact-gated attachment
 
 The task opens the selected gripper before preparing/planning the grasp, executes

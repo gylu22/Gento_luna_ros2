@@ -13,3 +13,6 @@
     gripper_timeout_sec: 8.0
     gripper_settle_sec: 0.3
     grasp_check_period_sec: 0.1
+    approach_goal_tolerance_rad: 0.02
+    insertion_final_position_tolerance_m: 0.005
+    insertion_final_orientation_tolerance_rad: 0.05

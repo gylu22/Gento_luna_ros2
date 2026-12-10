@@ -1,5 +1,11 @@
 # gento_luna_mujoco_sim
 
+The MJCF joint and actuator control ranges for leg J2/J3 and head J2 are aligned
+with the existing URDF. Previously J3 commands above 0.1745 rad were silently
+clamped although the planner allowed up to 1.0472 rad. Do not independently edit
+these limits: `test_mjcf_joint_and_control_ranges_match_urdf` checks consistency.
+No URDF or hardware limit was changed by this correction.
+
 ## Independent gripper execution (stage 1)
 
 The simulation node provides `left_gripper/gripper_command` and
