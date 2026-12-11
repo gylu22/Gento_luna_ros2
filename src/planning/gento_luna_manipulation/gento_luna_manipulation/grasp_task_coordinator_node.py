@@ -12,9 +12,12 @@ from control_msgs.msg import JointTolerance
 from action_msgs.msg import GoalStatus
 from gento_luna_interfaces.action import (
     GraspObject,
+    PlaceObject,
     PlanCartesianPath,
     PlanGraspMotion,
+    PlanWholeBody,
 )
+from gento_luna_interfaces.msg import SceneObjectStateArray, ToolPoseGoal
 from gento_luna_interfaces.srv import UpdateObjectAttachment
 from geometry_msgs.msg import PoseStamped
 import rclpy
@@ -52,11 +55,13 @@ class GraspTaskCoordinatorNode(Node):
 
     def __init__(self) -> None:
         super().__init__("grasp_task_coordinator_node")
+        self.declare_parameter("planning_action", "plan_whole_body")
         self.declare_parameter("grasp_planning_action", "plan_grasp_motion")
         self.declare_parameter(
             "cartesian_planning_action", "plan_cartesian_path"
         )
         self.declare_parameter("trajectory_action", "follow_joint_trajectory")
+        self.declare_parameter("object_states_topic", "scene/object_states")
         self.declare_parameter(
             "planner_attachment_service", "update_object_attachment"
         )
@@ -74,12 +79,19 @@ class GraspTaskCoordinatorNode(Node):
         self.declare_parameter("gripper_settle_sec", 0.3)
         self.declare_parameter("grasp_check_period_sec", 0.1)
         self.declare_parameter("approach_goal_tolerance_rad", 0.02)
+        self.declare_parameter("transport_goal_tolerance_rad", 0.02)
         self.declare_parameter("insertion_final_position_tolerance_m", 0.005)
         self.declare_parameter("insertion_final_orientation_tolerance_rad", 0.05)
+        self.declare_parameter("place_final_position_tolerance_m", 0.008)
+        self.declare_parameter("place_final_orientation_tolerance_rad", 0.05)
+        self.declare_parameter("object_state_timeout_sec", 1.0)
         self.declare_parameter("left_gripper_action", "left_gripper/gripper_command")
         self.declare_parameter("right_gripper_action", "right_gripper/gripper_command")
         self._validate_parameters()
 
+        self._planning_action = str(
+            self.get_parameter("planning_action").value
+        )
         self._grasp_planning_action = str(
             self.get_parameter("grasp_planning_action").value
         )
@@ -88,6 +100,9 @@ class GraspTaskCoordinatorNode(Node):
         )
         self._trajectory_action = str(
             self.get_parameter("trajectory_action").value
+        )
+        self._object_states_topic = str(
+            self.get_parameter("object_states_topic").value
         )
         self._planner_attachment_service = str(
             self.get_parameter("planner_attachment_service").value
@@ -103,6 +118,12 @@ class GraspTaskCoordinatorNode(Node):
             ) for side, parameter in (("L", "left_gripper_action"),
                                       ("R", "right_gripper_action"))
         }
+        self._whole_body_planner = ActionClient(
+            self,
+            PlanWholeBody,
+            self._planning_action,
+            callback_group=callback_group,
+        )
         self._grasp_planner = ActionClient(
             self,
             PlanGraspMotion,
@@ -131,8 +152,18 @@ class GraspTaskCoordinatorNode(Node):
             self._simulated_attachment_service,
             callback_group=callback_group,
         )
+        self._object_states_lock = threading.Lock()
+        self._object_states: dict[str, tuple[PoseStamped, float]] = {}
+        self._object_states_sub = self.create_subscription(
+            SceneObjectStateArray,
+            self._object_states_topic,
+            self._object_states_callback,
+            10,
+            callback_group=callback_group,
+        )
         self._goal_lock = threading.Lock()
         self._guard_request = None
+        self._guard_failure_code = GraspObject.Result.TRAJECTORY_EXECUTION_FAILED
         self._grasp_lost = False
         self._goal_reserved = False
         self._action_server = ActionServer(
@@ -144,8 +175,18 @@ class GraspTaskCoordinatorNode(Node):
             cancel_callback=self._cancel_callback,
             callback_group=callback_group,
         )
+        self._place_action_server = ActionServer(
+            self,
+            PlaceObject,
+            "place_object",
+            execute_callback=self._execute_place,
+            goal_callback=self._place_goal_callback,
+            cancel_callback=self._cancel_callback,
+            callback_group=callback_group,
+        )
         self.get_logger().info(
-            "simulation grasp task coordinator ready: "
+            "simulation grasp/place task coordinator ready: "
+            f"planning_action={self._planning_action!r}, "
             f"grasp_action={self._grasp_planning_action!r}, "
             f"cartesian_action={self._cartesian_planning_action!r}, "
             f"trajectory_action={self._trajectory_action!r}, "
@@ -161,8 +202,13 @@ class GraspTaskCoordinatorNode(Node):
             "service_timeout_sec",
             "gripper_max_effort_n", "gripper_timeout_sec", "gripper_settle_sec",
             "grasp_check_period_sec",
-            "approach_goal_tolerance_rad", "insertion_final_position_tolerance_m",
+            "approach_goal_tolerance_rad",
+            "transport_goal_tolerance_rad",
+            "insertion_final_position_tolerance_m",
             "insertion_final_orientation_tolerance_rad",
+            "place_final_position_tolerance_m",
+            "place_final_orientation_tolerance_rad",
+            "object_state_timeout_sec",
         ):
             value = float(self.get_parameter(name).value)
             if not math.isfinite(value) or value <= 0.0:
@@ -187,6 +233,71 @@ class GraspTaskCoordinatorNode(Node):
                 return GoalResponse.REJECT
             self._goal_reserved = True
         return GoalResponse.ACCEPT
+
+    def _object_states_callback(self, message: SceneObjectStateArray) -> None:
+        now = time.monotonic()
+        frame_id = message.header.frame_id or "base_Link"
+        with self._object_states_lock:
+            for item in message.objects:
+                stamped = PoseStamped()
+                stamped.header = message.header
+                stamped.header.frame_id = frame_id
+                stamped.pose = item.pose
+                self._object_states[item.name] = (stamped, now)
+
+    def _latest_object_pose(self, object_name: str) -> PoseStamped:
+        timeout = float(self.get_parameter("object_state_timeout_sec").value)
+        with self._object_states_lock:
+            entry = self._object_states.get(object_name)
+        if entry is None:
+            raise RuntimeError(
+                f"no scene/object_states sample available for {object_name!r}"
+            )
+        pose, stamp = entry
+        age = time.monotonic() - stamp
+        if age > timeout:
+            raise RuntimeError(
+                f"scene/object_states for {object_name!r} is stale "
+                f"(age={age:.2f}s > {timeout:.2f}s)"
+            )
+        return pose
+
+    def _place_goal_callback(self, request: PlaceObject.Goal) -> GoalResponse:
+        if not request.object_name.strip() or request.tool_frame not in (
+            "Arm_L_Finger_TCP",
+            "Arm_R_Finger_TCP",
+        ):
+            return GoalResponse.REJECT
+        with self._goal_lock:
+            if self._goal_reserved:
+                return GoalResponse.REJECT
+            self._goal_reserved = True
+        return GoalResponse.ACCEPT
+
+    @staticmethod
+    def _place_feedback(
+        goal_handle: Any,
+        phase: int,
+        name: str,
+        message: str,
+        progress: float,
+        attached: bool,
+    ) -> None:
+        feedback = PlaceObject.Feedback()
+        feedback.phase = phase
+        feedback.phase_name = name
+        feedback.message = message
+        feedback.progress = progress
+        feedback.object_attached = attached
+        goal_handle.publish_feedback(feedback)
+
+    @staticmethod
+    def _inactive_tool_frame(tool_frame: str) -> str:
+        return (
+            "Arm_R_Finger_TCP"
+            if tool_frame == "Arm_L_Finger_TCP"
+            else "Arm_L_Finger_TCP"
+        )
 
     @staticmethod
     def _cancel_callback(_: Any) -> CancelResponse:
@@ -324,10 +435,27 @@ class GraspTaskCoordinatorNode(Node):
             )
         except Exception as exc:
             self._grasp_lost = True
-            raise TaskFailure(GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+            failure_code = getattr(
+                self,
+                "_guard_failure_code",
+                GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+            )
+            raise TaskFailure(failure_code,
                               f"physical grasp lost or unverified: {exc}") from exc
 
-    def _command_gripper(self, request, goal_handle, *, opening):
+    def _command_gripper(
+        self,
+        request,
+        goal_handle,
+        *,
+        opening,
+        feedback_fn=None,
+        feedback_phase=None,
+        feedback_progress=None,
+        feedback_attached=False,
+        failure_code=GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+        settle=None,
+    ):
         client = self._gripper_clients[request.tool_frame]
         self._wait_for_endpoint(
             client.wait_for_server,
@@ -336,11 +464,28 @@ class GraspTaskCoordinatorNode(Node):
             label="gripper",
         )
         label = "opening_gripper" if opening else "closing_gripper"
-        self._feedback(
+        publish = self._feedback if feedback_fn is None else feedback_fn
+        phase = (
+            feedback_phase
+            if feedback_phase is not None
+            else (
+                GraspObject.Feedback.PHASE_VALIDATING
+                if opening
+                else GraspObject.Feedback.PHASE_EXECUTING_INSERTION
+            )
+        )
+        progress = (
+            feedback_progress
+            if feedback_progress is not None
+            else (0.08 if opening else 0.52)
+        )
+        publish(
             goal_handle,
-            GraspObject.Feedback.PHASE_VALIDATING if opening else
-            GraspObject.Feedback.PHASE_EXECUTING_INSERTION,
-            label, label, 0.08 if opening else 0.52, False,
+            phase,
+            label,
+            label,
+            progress,
+            feedback_attached,
         )
         goal = GripperCommand.Goal()
         parameter = "gripper_open_width_m" if opening else "gripper_closed_width_m"
@@ -348,16 +493,16 @@ class GraspTaskCoordinatorNode(Node):
         goal.command.max_effort = float(self.get_parameter("gripper_max_effort_n").value)
         result = self._send_action(
             client, goal, float(self.get_parameter("gripper_timeout_sec").value),
-            goal_handle, label, GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+            goal_handle, label, failure_code,
         )
         self.get_logger().info(
             f"{label}: width_m={result.position:.5f}, effort_n={result.effort:.3f}, "
             f"reached={result.reached_goal}, stalled={result.stalled}"
         )
         if not result.reached_goal and (opening or not result.stalled):
-            raise TaskFailure(GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
-                              f"{label} did not complete")
-        if not opening:
+            raise TaskFailure(failure_code, f"{label} did not complete")
+        should_settle = (not opening) if settle is None else bool(settle)
+        if should_settle:
             # Closing/stall is not a grasp verdict. The simulation attachment
             # service independently gates on sustained bilateral target contact.
             deadline = time.monotonic() + float(self.get_parameter("gripper_settle_sec").value)
@@ -369,15 +514,25 @@ class GraspTaskCoordinatorNode(Node):
                 time.sleep(0.02)
 
     def _execute_trajectory(
-        self, trajectory: Any, goal_handle: Any, label: str
+        self,
+        trajectory: Any,
+        goal_handle: Any,
+        label: str,
+        *,
+        failure_code: int = GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+        goal_tolerance_rad: float | None = None,
     ) -> None:
         request = FollowJointTrajectory.Goal()
         request.trajectory = trajectory
-        if label == "approach trajectory":
+        tolerance = goal_tolerance_rad
+        if tolerance is None and label == "approach trajectory":
+            tolerance = float(
+                self.get_parameter("approach_goal_tolerance_rad").value
+            )
+        if tolerance is not None:
             request.goal_tolerance = [
-                JointTolerance(name=name, position=float(
-                    self.get_parameter("approach_goal_tolerance_rad").value
-                )) for name in trajectory.joint_names
+                JointTolerance(name=name, position=float(tolerance))
+                for name in trajectory.joint_names
             ]
         result = self._send_action(
             self._trajectory_executor,
@@ -385,11 +540,11 @@ class GraspTaskCoordinatorNode(Node):
             float(self.get_parameter("execution_timeout_sec").value),
             goal_handle,
             label,
-            GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+            failure_code,
         )
         if result.error_code != FollowJointTrajectory.Result.SUCCESSFUL:
             raise TaskFailure(
-                GraspObject.Result.TRAJECTORY_EXECUTION_FAILED,
+                failure_code,
                 f"{label} failed: {result.error_string}",
             )
 
@@ -400,12 +555,17 @@ class GraspTaskCoordinatorNode(Node):
         object_name: str,
         tool_frame: str,
         label: str,
+        object_pose: PoseStamped | None = None,
     ) -> None:
         request = UpdateObjectAttachment.Request()
         request.operation = operation
         request.object_name = object_name
         request.link_name = tool_frame
-        request.use_object_pose = False
+        if object_pose is not None:
+            request.use_object_pose = True
+            request.object_pose = object_pose
+        else:
+            request.use_object_pose = False
         future = client.call_async(request)
         response = self._wait_future(
             future,
@@ -522,7 +682,10 @@ class GraspTaskCoordinatorNode(Node):
         progress_span: float,
         attached: bool,
         label: str,
+        feedback_fn: Callable[..., None] | None = None,
     ) -> Callable[[Any], None]:
+        publish = self._feedback if feedback_fn is None else feedback_fn
+
         def callback(message: Any) -> None:
             feedback = message.feedback
             progress = progress_start + progress_span * max(
@@ -534,7 +697,7 @@ class GraspTaskCoordinatorNode(Node):
                 f"{feedback.stage_message}"
             )
             self.get_logger().info(detail)
-            self._feedback(
+            publish(
                 goal_handle,
                 phase,
                 phase_name,
@@ -773,6 +936,7 @@ class GraspTaskCoordinatorNode(Node):
         request = goal_handle.request
         state = GraspAttachmentState()
         self._guard_request = None
+        self._guard_failure_code = GraspObject.Result.TRAJECTORY_EXECUTION_FAILED
         self._grasp_lost = False
         selected_index = 0
         selected_pose = None
@@ -968,8 +1132,536 @@ class GraspTaskCoordinatorNode(Node):
             with self._goal_lock:
                 self._goal_reserved = False
 
+    def _wait_for_place_dependencies(self, goal_handle: Any) -> None:
+        timeout = float(self.get_parameter("dependency_timeout_sec").value)
+        action_dependencies = (
+            (self._whole_body_planner, self._planning_action, "whole-body planner"),
+            (
+                self._cartesian_planner,
+                self._cartesian_planning_action,
+                "Cartesian planner",
+            ),
+            (
+                self._trajectory_executor,
+                self._trajectory_action,
+                "trajectory executor",
+            ),
+        )
+        service_dependencies = (
+            (
+                self._planner_attachment,
+                self._planner_attachment_service,
+                "planner attachment service",
+            ),
+            (
+                self._simulated_attachment,
+                self._simulated_attachment_service,
+                "simulation attachment service",
+            ),
+        )
+        for dependency, name, label in action_dependencies:
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_VALIDATING,
+                "waiting_dependencies",
+                f"waiting for {label} action {name!r}",
+                0.06,
+                True,
+            )
+            self._wait_for_endpoint(
+                dependency.wait_for_server,
+                timeout,
+                goal_handle,
+                "action",
+                name,
+                label,
+            )
+        for dependency, name, label in service_dependencies:
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_VALIDATING,
+                "waiting_dependencies",
+                f"waiting for {label} service {name!r}",
+                0.08,
+                True,
+            )
+            self._wait_for_endpoint(
+                dependency.wait_for_service,
+                timeout,
+                goal_handle,
+                "service",
+                name,
+                label,
+            )
+
+    def _transport_plan(
+        self,
+        request: PlaceObject.Goal,
+        pre_place_pose: PoseStamped,
+        goal_handle: Any,
+    ) -> Any:
+        goal = PlanWholeBody.Goal()
+        goal.goal_type = PlanWholeBody.Goal.GOAL_TYPE_TOOL_POSE
+        goal.use_current_state = True
+        tool_goal = ToolPoseGoal()
+        tool_goal.link_name = request.tool_frame
+        tool_goal.pose = pre_place_pose
+        tool_goal.position_tolerance = float(
+            self.get_parameter("place_final_position_tolerance_m").value
+        )
+        tool_goal.orientation_tolerance = float(
+            self.get_parameter("place_final_orientation_tolerance_rad").value
+        )
+        goal.tool_goals = [tool_goal]
+        goal.hold_links = [self._inactive_tool_frame(request.tool_frame)]
+        goal.request_id = request.request_id
+        goal.phase_name = "payload_transport"
+        result = self._send_action(
+            self._whole_body_planner,
+            goal,
+            float(self.get_parameter("planning_timeout_sec").value),
+            goal_handle,
+            "payload transport planning",
+            PlaceObject.Result.TRANSPORT_PLANNING_FAILED,
+            self._planner_feedback_callback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_PLANNING_TRANSPORT,
+                "planning_transport",
+                0.15,
+                0.14,
+                True,
+                "whole-body transport planner",
+                feedback_fn=self._place_feedback,
+            ),
+        )
+        self.get_logger().info(
+            "transport planner result: "
+            f"success={result.success}, error_code={result.error_code}, "
+            f"attempts={result.attempts}, planning_time_sec="
+            f"{self._duration_seconds(result.planning_time):.3f}, "
+            f"message={result.message!r}"
+        )
+        if not result.success:
+            raise TaskFailure(
+                PlaceObject.Result.TRANSPORT_PLANNING_FAILED,
+                result.message,
+            )
+        return result
+
+    def _place_cartesian_plan(
+        self,
+        request: PlaceObject.Goal,
+        target_pose: PoseStamped,
+        goal_handle: Any,
+        *,
+        path_position_tolerance: float,
+        path_orientation_tolerance: float,
+        phase_name: str,
+        label: str,
+        failure_code: int,
+        feedback_phase: int,
+        feedback_name: str,
+        progress_start: float,
+        progress_span: float,
+        attached: bool,
+    ) -> Any:
+        goal = PlanCartesianPath.Goal()
+        goal.hold_inactive_arm = request.hold_inactive_arm
+        goal.use_current_state = True
+        goal.tool_frame = request.tool_frame
+        goal.waypoints = [target_pose]
+        goal.path_position_tolerance = float(path_position_tolerance)
+        goal.path_orientation_tolerance = float(path_orientation_tolerance)
+        goal.final_position_tolerance = float(
+            self.get_parameter("place_final_position_tolerance_m").value
+        )
+        goal.final_orientation_tolerance = float(
+            self.get_parameter("place_final_orientation_tolerance_rad").value
+        )
+        goal.track_orientation = True
+        goal.request_id = request.request_id
+        goal.phase_name = phase_name
+        result = self._send_action(
+            self._cartesian_planner,
+            goal,
+            float(self.get_parameter("planning_timeout_sec").value),
+            goal_handle,
+            label,
+            failure_code,
+            self._planner_feedback_callback(
+                goal_handle,
+                feedback_phase,
+                feedback_name,
+                progress_start,
+                progress_span,
+                attached,
+                label,
+                feedback_fn=self._place_feedback,
+            ),
+        )
+        self.get_logger().info(
+            f"{label} result: "
+            f"success={result.success}, error_code={result.error_code}, "
+            f"attempts={result.attempts}, planning_time_sec="
+            f"{self._duration_seconds(result.planning_time):.3f}, "
+            f"message={result.message!r}"
+        )
+        if not result.success:
+            raise TaskFailure(failure_code, result.message)
+        return result
+
+    def _place_result(
+        self,
+        goal_handle: Any,
+        code: int,
+        message: str,
+        attached: bool,
+    ) -> PlaceObject.Result:
+        result = PlaceObject.Result()
+        result.success = code == PlaceObject.Result.SUCCESS
+        result.error_code = code
+        result.message = message
+        result.object_attached = attached
+        if code == PlaceObject.Result.SUCCESS:
+            goal_handle.succeed()
+        elif code == PlaceObject.Result.CANCELLED:
+            goal_handle.canceled()
+        else:
+            goal_handle.abort()
+        return result
+
+    def _recover_lost_place_payload(
+        self, request: PlaceObject.Goal, attached: bool
+    ) -> bool:
+        self._guard_request = None
+        if not (self._grasp_lost and attached):
+            return attached
+        try:
+            measured = self._latest_object_pose(request.object_name)
+        except Exception:
+            measured = None
+        try:
+            self._call_attachment(
+                self._planner_attachment,
+                UpdateObjectAttachment.Request.DETACH,
+                request.object_name,
+                request.tool_frame,
+                "remove lost payload collision model during place",
+                object_pose=measured,
+            )
+        except Exception as error:
+            self.get_logger().error(
+                f"lost payload planner cleanup failed during place: {error}"
+            )
+        try:
+            self._call_attachment(
+                self._simulated_attachment,
+                UpdateObjectAttachment.Request.DETACH,
+                request.object_name,
+                request.tool_frame,
+                "remove lost simulation attachment during place",
+            )
+        except Exception as error:
+            self.get_logger().error(
+                f"lost payload simulation cleanup failed during place: {error}"
+            )
+        return False
+
+    def _execute_place(self, goal_handle: Any) -> PlaceObject.Result:
+        request = goal_handle.request
+        attached = False
+        self._guard_request = None
+        self._guard_failure_code = PlaceObject.Result.TRAJECTORY_EXECUTION_FAILED
+        self._grasp_lost = False
+        try:
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_VALIDATING,
+                "validating",
+                "checking place dependencies and request",
+                0.05,
+                False,
+            )
+            frame_id = request.place_pose.header.frame_id or "base_Link"
+            if frame_id != "base_Link":
+                raise TaskFailure(
+                    PlaceObject.Result.INVALID_REQUEST,
+                    f"place_pose frame_id must be 'base_Link', got {frame_id!r}",
+                )
+            pre_offset = (
+                float(request.pre_place_offset.x),
+                float(request.pre_place_offset.y),
+                float(request.pre_place_offset.z),
+            )
+            retreat_offset = (
+                float(request.retreat_offset.x),
+                float(request.retreat_offset.y),
+                float(request.retreat_offset.z),
+            )
+            for label, vector in (
+                ("pre_place_offset", pre_offset),
+                ("retreat_offset", retreat_offset),
+            ):
+                if not all(math.isfinite(v) for v in vector) or math.sqrt(
+                    sum(v * v for v in vector)
+                ) < 1.0e-6:
+                    raise TaskFailure(
+                        PlaceObject.Result.INVALID_REQUEST,
+                        f"{label} must be finite and non-zero",
+                    )
+            for label, value in (
+                ("place_path_position_tolerance", request.place_path_position_tolerance),
+                (
+                    "place_path_orientation_tolerance",
+                    request.place_path_orientation_tolerance,
+                ),
+                (
+                    "retreat_path_position_tolerance",
+                    request.retreat_path_position_tolerance,
+                ),
+                (
+                    "retreat_path_orientation_tolerance",
+                    request.retreat_path_orientation_tolerance,
+                ),
+            ):
+                if not math.isfinite(float(value)) or float(value) <= 0.0:
+                    raise TaskFailure(
+                        PlaceObject.Result.INVALID_REQUEST,
+                        f"{label} must be finite and positive",
+                    )
+
+            self._wait_for_place_dependencies(goal_handle)
+
+            try:
+                self._call_attachment(
+                    self._simulated_attachment,
+                    UpdateObjectAttachment.Request.CHECK_GRASP,
+                    request.object_name,
+                    request.tool_frame,
+                    "pre-place physical grasp check",
+                )
+            except Exception as exc:
+                raise TaskFailure(
+                    PlaceObject.Result.GRASP_NOT_CONFIRMED,
+                    f"cannot place without confirmed physical grasp: {exc}",
+                ) from exc
+            attached = True
+            self._guard_request = request
+
+            place_values = self._pose_values(request.place_pose)
+            pre_place_pose = self._pose_message(
+                offset_pose(place_values, pre_offset), frame_id
+            )
+            retreat_pose = self._pose_message(
+                offset_pose(place_values, retreat_offset), frame_id
+            )
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_PLANNING_TRANSPORT,
+                "planning_transport",
+                "planning collision-checked transport to pre-place pose",
+                0.15,
+                True,
+            )
+            transport = self._transport_plan(request, pre_place_pose, goal_handle)
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_EXECUTING_TRANSPORT,
+                "executing_transport",
+                "executing payload transport to pre-place pose",
+                0.30,
+                True,
+            )
+            self._execute_trajectory(
+                transport.trajectory,
+                goal_handle,
+                "payload transport trajectory",
+                failure_code=PlaceObject.Result.TRAJECTORY_EXECUTION_FAILED,
+                goal_tolerance_rad=float(
+                    self.get_parameter("transport_goal_tolerance_rad").value
+                ),
+            )
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_PLANNING_PLACE,
+                "planning_place",
+                "planning Cartesian descent to place pose",
+                0.45,
+                True,
+            )
+            descent = self._place_cartesian_plan(
+                request,
+                request.place_pose,
+                goal_handle,
+                path_position_tolerance=request.place_path_position_tolerance,
+                path_orientation_tolerance=request.place_path_orientation_tolerance,
+                phase_name="payload_place_descent",
+                label="place descent planning",
+                failure_code=PlaceObject.Result.PLACE_PLANNING_FAILED,
+                feedback_phase=PlaceObject.Feedback.PHASE_PLANNING_PLACE,
+                feedback_name="planning_place",
+                progress_start=0.45,
+                progress_span=0.09,
+                attached=True,
+            )
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_EXECUTING_PLACE,
+                "executing_place",
+                "executing Cartesian descent to place pose",
+                0.55,
+                True,
+            )
+            self._execute_trajectory(
+                descent.trajectory,
+                goal_handle,
+                "place descent trajectory",
+                failure_code=PlaceObject.Result.TRAJECTORY_EXECUTION_FAILED,
+            )
+
+            # Disable slip guard before intentional gripper release.
+            self._guard_request = None
+            self._command_gripper(
+                request,
+                goal_handle,
+                opening=True,
+                feedback_fn=self._place_feedback,
+                feedback_phase=PlaceObject.Feedback.PHASE_OPENING_GRIPPER,
+                feedback_progress=0.68,
+                feedback_attached=True,
+                failure_code=PlaceObject.Result.RELEASE_FAILED,
+                settle=True,
+            )
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_DETACHING_PLANNER,
+                "detaching_planner",
+                "detaching payload in planner at measured scene pose",
+                0.76,
+                True,
+            )
+            try:
+                measured_pose = self._latest_object_pose(request.object_name)
+                self._call_attachment(
+                    self._planner_attachment,
+                    UpdateObjectAttachment.Request.DETACH,
+                    request.object_name,
+                    request.tool_frame,
+                    "planner payload detach",
+                    object_pose=measured_pose,
+                )
+            except Exception as exc:
+                raise TaskFailure(
+                    PlaceObject.Result.DETACH_FAILED, str(exc)
+                ) from exc
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_DETACHING_SIMULATION,
+                "detaching_simulation",
+                "clearing simulation grasp monitor",
+                0.82,
+                False,
+            )
+            try:
+                self._call_attachment(
+                    self._simulated_attachment,
+                    UpdateObjectAttachment.Request.DETACH,
+                    request.object_name,
+                    request.tool_frame,
+                    "simulation attachment detach",
+                )
+            except Exception as exc:
+                raise TaskFailure(
+                    PlaceObject.Result.DETACH_FAILED, str(exc)
+                ) from exc
+            attached = False
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_PLANNING_RETREAT,
+                "planning_retreat",
+                "planning Cartesian retreat after release",
+                0.88,
+                False,
+            )
+            retreat = self._place_cartesian_plan(
+                request,
+                retreat_pose,
+                goal_handle,
+                path_position_tolerance=request.retreat_path_position_tolerance,
+                path_orientation_tolerance=request.retreat_path_orientation_tolerance,
+                phase_name="post_place_retreat",
+                label="post-place retreat planning",
+                failure_code=PlaceObject.Result.RETREAT_PLANNING_FAILED,
+                feedback_phase=PlaceObject.Feedback.PHASE_PLANNING_RETREAT,
+                feedback_name="planning_retreat",
+                progress_start=0.88,
+                progress_span=0.05,
+                attached=False,
+            )
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_EXECUTING_RETREAT,
+                "executing_retreat",
+                "executing Cartesian retreat after release",
+                0.94,
+                False,
+            )
+            self._execute_trajectory(
+                retreat.trajectory,
+                goal_handle,
+                "post-place retreat trajectory",
+                failure_code=PlaceObject.Result.TRAJECTORY_EXECUTION_FAILED,
+            )
+
+            self._place_feedback(
+                goal_handle,
+                PlaceObject.Feedback.PHASE_COMPLETE,
+                "complete",
+                "place, detach, and retreat completed",
+                1.0,
+                False,
+            )
+            return self._place_result(
+                goal_handle,
+                PlaceObject.Result.SUCCESS,
+                "place, detach, and retreat completed",
+                False,
+            )
+        except TaskCancelled as exc:
+            attached = self._recover_lost_place_payload(request, attached)
+            return self._place_result(
+                goal_handle, PlaceObject.Result.CANCELLED, str(exc), attached
+            )
+        except TaskFailure as exc:
+            attached = self._recover_lost_place_payload(request, attached)
+            return self._place_result(goal_handle, exc.code, str(exc), attached)
+        except Exception as exc:
+            self.get_logger().error(
+                f"place task failed: {type(exc).__name__}: {exc}"
+            )
+            attached = self._recover_lost_place_payload(request, attached)
+            return self._place_result(
+                goal_handle,
+                PlaceObject.Result.INTERNAL_ERROR,
+                f"{type(exc).__name__}: {exc}",
+                attached,
+            )
+        finally:
+            self._guard_request = None
+            with self._goal_lock:
+                self._goal_reserved = False
+
     def destroy_node(self) -> bool:
         self._action_server.destroy()
+        self._place_action_server.destroy()
         return super().destroy_node()
 
 

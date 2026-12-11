@@ -14,5 +14,9 @@
     gripper_settle_sec: 0.3
     grasp_check_period_sec: 0.1
     approach_goal_tolerance_rad: 0.02
+    transport_goal_tolerance_rad: 0.02
     insertion_final_position_tolerance_m: 0.005
     insertion_final_orientation_tolerance_rad: 0.05
+    place_final_position_tolerance_m: 0.008
+    place_final_orientation_tolerance_rad: 0.05
+    object_state_timeout_sec: 1.0

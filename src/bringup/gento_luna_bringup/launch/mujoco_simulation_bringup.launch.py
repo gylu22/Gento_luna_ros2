@@ -54,6 +54,7 @@ def generate_launch_description() -> LaunchDescription:
     grasp_planning_action = LaunchConfiguration("grasp_planning_action")
     trajectory_action = LaunchConfiguration("trajectory_action")
     grasp_action = LaunchConfiguration("grasp_action")
+    place_action = LaunchConfiguration("place_action")
     reset_service = LaunchConfiguration("reset_service")
     object_states_topic = LaunchConfiguration("object_states_topic")
     attachment_service = LaunchConfiguration("attachment_service")
@@ -119,9 +120,12 @@ def generate_launch_description() -> LaunchDescription:
             "namespace": namespace,
             "use_sim_time": use_sim_time,
             "grasp_action": grasp_action,
+            "place_action": place_action,
+            "planning_action": planning_action,
             "grasp_planning_action": grasp_planning_action,
             "cartesian_planning_action": cartesian_planning_action,
             "trajectory_action": trajectory_action,
+            "object_states_topic": object_states_topic,
             "planner_attachment_service": attachment_service,
             "simulated_attachment_service": simulated_attachment_service,
         }.items(),
@@ -185,6 +189,7 @@ def generate_launch_description() -> LaunchDescription:
                 "trajectory_action", default_value="follow_joint_trajectory"
             ),
             DeclareLaunchArgument("grasp_action", default_value="grasp_object"),
+            DeclareLaunchArgument("place_action", default_value="place_object"),
             DeclareLaunchArgument("reset_service", default_value="reset_simulation"),
             DeclareLaunchArgument(
                 "object_states_topic", default_value="scene/object_states"

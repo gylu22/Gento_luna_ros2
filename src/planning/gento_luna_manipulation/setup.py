@@ -34,6 +34,10 @@ setup(
             "gento_luna_manipulation.grasp_task_coordinator_node:main",
             "grasp_object_client = "
             "gento_luna_manipulation.grasp_object_client:main",
+            "place_object_client = "
+            "gento_luna_manipulation.place_object_client:main",
+            "pick_and_place_client = "
+            "gento_luna_manipulation.pick_and_place_client:main",
         ],
     },
 )

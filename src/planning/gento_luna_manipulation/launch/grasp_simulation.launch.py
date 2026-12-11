@@ -17,11 +17,14 @@ def generate_launch_description() -> LaunchDescription:
     params_file = LaunchConfiguration("params_file")
     use_sim_time = LaunchConfiguration("use_sim_time")
     grasp_action = LaunchConfiguration("grasp_action")
+    place_action = LaunchConfiguration("place_action")
+    planning_action = LaunchConfiguration("planning_action")
     grasp_planning_action = LaunchConfiguration("grasp_planning_action")
     cartesian_planning_action = LaunchConfiguration(
         "cartesian_planning_action"
     )
     trajectory_action = LaunchConfiguration("trajectory_action")
+    object_states_topic = LaunchConfiguration("object_states_topic")
     planner_attachment_service = LaunchConfiguration(
         "planner_attachment_service"
     )
@@ -41,6 +44,12 @@ def generate_launch_description() -> LaunchDescription:
                 "grasp_action", default_value="grasp_object"
             ),
             DeclareLaunchArgument(
+                "place_action", default_value="place_object"
+            ),
+            DeclareLaunchArgument(
+                "planning_action", default_value="plan_whole_body"
+            ),
+            DeclareLaunchArgument(
                 "grasp_planning_action", default_value="plan_grasp_motion"
             ),
             DeclareLaunchArgument(
@@ -49,6 +58,9 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "trajectory_action", default_value="follow_joint_trajectory"
+            ),
+            DeclareLaunchArgument(
+                "object_states_topic", default_value="scene/object_states"
             ),
             DeclareLaunchArgument(
                 "planner_attachment_service",
@@ -74,9 +86,12 @@ def generate_launch_description() -> LaunchDescription:
                 ],
                 remappings=[
                     ("grasp_object", grasp_action),
+                    ("place_object", place_action),
+                    ("plan_whole_body", planning_action),
                     ("plan_grasp_motion", grasp_planning_action),
                     ("plan_cartesian_path", cartesian_planning_action),
                     ("follow_joint_trajectory", trajectory_action),
+                    ("scene/object_states", object_states_topic),
                     ("update_object_attachment", planner_attachment_service),
                     ("set_simulated_attachment", simulated_attachment_service),
                 ],

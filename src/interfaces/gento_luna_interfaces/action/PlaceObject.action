@@ -1,0 +1,51 @@
+# Simulation place transaction: transport, descend, release, detach, and retreat.
+string object_name
+string tool_frame
+# Apply the same inactive TCP hold policy to transport, place descent, and retreat.
+bool hold_inactive_arm
+geometry_msgs/PoseStamped place_pose
+# Pre-place and retreat offsets are expressed in base_Link (typically [0, 0, +z]).
+geometry_msgs/Vector3 pre_place_offset
+geometry_msgs/Vector3 retreat_offset
+float64 place_path_position_tolerance
+float64 place_path_orientation_tolerance
+float64 retreat_path_position_tolerance
+float64 retreat_path_orientation_tolerance
+string request_id
+---
+uint16 SUCCESS=0
+uint16 INVALID_REQUEST=1
+uint16 DEPENDENCY_UNAVAILABLE=2
+uint16 GRASP_NOT_CONFIRMED=3
+uint16 TRANSPORT_PLANNING_FAILED=4
+uint16 PLACE_PLANNING_FAILED=5
+uint16 TRAJECTORY_EXECUTION_FAILED=6
+uint16 RELEASE_FAILED=7
+uint16 DETACH_FAILED=8
+uint16 RETREAT_PLANNING_FAILED=9
+uint16 CANCELLED=10
+uint16 BUSY=11
+uint16 INTERNAL_ERROR=255
+
+bool success
+uint16 error_code
+string message
+bool object_attached
+---
+uint8 PHASE_VALIDATING=0
+uint8 PHASE_PLANNING_TRANSPORT=1
+uint8 PHASE_EXECUTING_TRANSPORT=2
+uint8 PHASE_PLANNING_PLACE=3
+uint8 PHASE_EXECUTING_PLACE=4
+uint8 PHASE_OPENING_GRIPPER=5
+uint8 PHASE_DETACHING_PLANNER=6
+uint8 PHASE_DETACHING_SIMULATION=7
+uint8 PHASE_PLANNING_RETREAT=8
+uint8 PHASE_EXECUTING_RETREAT=9
+uint8 PHASE_COMPLETE=10
+
+uint8 phase
+string phase_name
+string message
+float32 progress
+bool object_attached
