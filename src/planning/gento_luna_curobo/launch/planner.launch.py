@@ -26,6 +26,7 @@ def generate_launch_description() -> LaunchDescription:
     object_states_topic = LaunchConfiguration("object_states_topic")
     attachment_service = LaunchConfiguration("attachment_service")
     use_sim_time = LaunchConfiguration("use_sim_time")
+    enable_com_support = LaunchConfiguration("enable_com_support")
 
     return LaunchDescription(
         [
@@ -75,6 +76,11 @@ def generate_launch_description() -> LaunchDescription:
                 default_value="false",
                 description="Use the clock topic as the ROS time source.",
             ),
+            DeclareLaunchArgument(
+                "enable_com_support",
+                default_value="true",
+                description="Enable CuRobo 2D center-of-mass support-region constraint.",
+            ),
             Node(
                 package="gento_luna_curobo",
                 executable="curobo_planner_node",
@@ -86,6 +92,9 @@ def generate_launch_description() -> LaunchDescription:
                     {
                         "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
                         "world_config": world_config,
+                        "enable_com_support": ParameterValue(
+                            enable_com_support, value_type=bool
+                        ),
                     },
                 ],
                 remappings=[

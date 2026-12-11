@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from gento_luna_curobo.backend import (
+    ComSupportOptions,
     CuroboBackend,
     grasp_candidate_rows,
     waypoint_target_rows,
@@ -344,3 +345,20 @@ def test_free_arm_path_ranking_is_soft_and_prefers_less_inactive_motion():
         results.append(result)
     solve = MagicMock(side_effect=results)
     assert backend._prefer_nearby_plan(solve, [0]*22, 'Arm_L_Finger_TCP', False) is results[1]
+
+
+def test_com_support_options_validation() -> None:
+    ComSupportOptions(enabled=False).validate()
+    ComSupportOptions(
+        enabled=True,
+        support_bounds_m=(-0.23, 0.23, -0.205, 0.205),
+        margin_m=0.05,
+        constraint_margin_m=0.03,
+        weight=100.0,
+        center_weight=1.0,
+        constraint_weight=100.0,
+    ).validate()
+    with pytest.raises(ValueError, match="xmin < xmax"):
+        ComSupportOptions(enabled=True, support_bounds_m=(0.2, 0.2, -0.2, 0.2)).validate()
+    with pytest.raises(ValueError, match="nonnegative"):
+        ComSupportOptions(enabled=True, margin_m=-0.01).validate()

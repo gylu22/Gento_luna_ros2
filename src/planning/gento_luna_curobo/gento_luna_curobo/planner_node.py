@@ -26,7 +26,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState as JointStateMsg
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from .backend import CuroboBackend, PlannerOptions
+from .backend import ComSupportOptions, CuroboBackend, PlannerOptions
 from .config import load_joint_name_map
 from .planner_diagnostics import (
     PlannerTelemetry,
@@ -109,6 +109,15 @@ class CuroboPlannerNode(Node):
         self.declare_parameter(
             "right_grasp_contact_links", ["Arm_R10_Link", "Arm_R11_Link"]
         )
+        self.declare_parameter("enable_com_support", False)
+        self.declare_parameter(
+            "com_support_bounds_m", [-0.23, 0.23, -0.205, 0.205]
+        )
+        self.declare_parameter("com_support_margin_m", 0.05)
+        self.declare_parameter("com_support_constraint_margin_m", 0.03)
+        self.declare_parameter("com_support_weight", 100.0)
+        self.declare_parameter("com_support_center_weight", 1.0)
+        self.declare_parameter("com_support_constraint_weight", 100.0)
 
         self._validate_parameters()
 
@@ -167,6 +176,25 @@ class CuroboPlannerNode(Node):
             value = int(self.get_parameter(name).value)
             return value if value > 0 else None
 
+        com_bounds = tuple(
+            float(v) for v in self.get_parameter("com_support_bounds_m").value
+        )
+        com_support = ComSupportOptions(
+            enabled=bool(self.get_parameter("enable_com_support").value),
+            support_bounds_m=com_bounds,
+            margin_m=float(self.get_parameter("com_support_margin_m").value),
+            constraint_margin_m=float(
+                self.get_parameter("com_support_constraint_margin_m").value
+            ),
+            weight=float(self.get_parameter("com_support_weight").value),
+            center_weight=float(
+                self.get_parameter("com_support_center_weight").value
+            ),
+            constraint_weight=float(
+                self.get_parameter("com_support_constraint_weight").value
+            ),
+        )
+        com_support.validate()
         options = PlannerOptions(
             free_arm_plan_trials=int(self.get_parameter("free_arm_plan_trials").value),
             free_arm_motion_weight=float(self.get_parameter("free_arm_motion_weight").value),
@@ -180,6 +208,7 @@ class CuroboPlannerNode(Node):
             max_goalset=int(
                 self.get_parameter("maximum_grasp_candidates").value
             ),
+            com_support=com_support,
         )
         self.get_logger().info(
             "initializing persistent CuRobo v2 MotionPlanner; planning Action "
@@ -287,7 +316,8 @@ class CuroboPlannerNode(Node):
             f"planner ready: base={self._base_link}, "
             f"dof={len(self._ros_joint_names)}, tools={self._backend.tool_frames}, "
             f"ik_seeds={self._backend.num_ik_seeds}, "
-            f"trajopt_seeds={self._backend.num_trajopt_seeds}"
+            f"trajopt_seeds={self._backend.num_trajopt_seeds}, "
+            f"com_support={com_support.enabled}"
         )
 
     def _validate_parameters(self) -> None:

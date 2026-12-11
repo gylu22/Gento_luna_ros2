@@ -102,7 +102,7 @@ cuboid:
   - name: target_cube
     body_type: dynamic
     dims: [0.06, 0.06, 0.06]
-    pose: [0.80, 0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
+    pose: [1.00, 0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
     mass: 0.20
     friction: [1.2, 0.02, 0.002]
   - name: target_cube_01

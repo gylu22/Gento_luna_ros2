@@ -18,6 +18,39 @@ from .posture_aware_ik import (
 
 
 @dataclass(frozen=True)
+class ComSupportOptions:
+    """2D center-of-mass (CoM) support-region constraint options."""
+
+    enabled: bool = False
+    support_bounds_m: tuple[float, float, float, float] = (-0.23, 0.23, -0.205, 0.205)
+    margin_m: float = 0.05
+    constraint_margin_m: float = 0.03
+    weight: float = 100.0
+    center_weight: float = 1.0
+    constraint_weight: float = 100.0
+
+    def validate(self) -> None:
+        if not self.enabled:
+            return
+        if len(self.support_bounds_m) != 4 or not all(
+            math.isfinite(float(v)) for v in self.support_bounds_m
+        ):
+            raise ValueError("com_support_bounds_m must be 4 finite values [xmin, xmax, ymin, ymax]")
+        x_min, x_max, y_min, y_max = (float(v) for v in self.support_bounds_m)
+        if x_min >= x_max or y_min >= y_max:
+            raise ValueError("com_support_bounds_m must satisfy xmin < xmax and ymin < ymax")
+        for name, val in (
+            ("com_support_margin_m", self.margin_m),
+            ("com_support_constraint_margin_m", self.constraint_margin_m),
+            ("com_support_weight", self.weight),
+            ("com_support_center_weight", self.center_weight),
+            ("com_support_constraint_weight", self.constraint_weight),
+        ):
+            if not math.isfinite(float(val)) or float(val) < 0.0:
+                raise ValueError(f"{name} must be finite and nonnegative")
+
+
+@dataclass(frozen=True)
 class PlannerOptions:
     num_ik_seeds: int | None = None
     num_trajopt_seeds: int | None = None
@@ -30,6 +63,7 @@ class PlannerOptions:
     max_goalset: int = 16
     free_arm_plan_trials: int = 2
     free_arm_motion_weight: float = 10.0
+    com_support: ComSupportOptions = ComSupportOptions()
 
 
 @dataclass(frozen=True)
@@ -190,7 +224,11 @@ class CuroboBackend:
             kwargs["num_ik_seeds"] = options.num_ik_seeds
         if options.num_trajopt_seeds is not None:
             kwargs["num_trajopt_seeds"] = options.num_trajopt_seeds
-        self._planner = MotionPlanner(MotionPlannerCfg.create(**kwargs))
+        options.com_support.validate()
+        planner_cfg = MotionPlannerCfg.create(**kwargs)
+        if options.com_support.enabled:
+            self._apply_com_support(planner_cfg, options.com_support)
+        self._planner = MotionPlanner(planner_cfg)
 
         if tuple(self._planner.joint_names) != self.contract.joint_names:
             self.close()
@@ -204,6 +242,45 @@ class CuroboBackend:
                 "CuRobo planner tool frames differ from gento_luna.yml: "
                 f"{self._planner.tool_frames}"
             )
+
+    @staticmethod
+    def _apply_com_support(planner_cfg: Any, com_options: ComSupportOptions) -> None:
+        """Inject 2D CoM support cost and constraint into IK and TrajOpt rollouts."""
+        from curobo._src.cost.cost_com_support_cfg import ComSupportCostCfg
+
+        bounds = [float(v) for v in com_options.support_bounds_m]
+        for solver_attr in ("ik_solver_config", "trajopt_solver_config"):
+            solver_cfg = getattr(planner_cfg, solver_attr, None)
+            if solver_cfg is None:
+                continue
+            rollouts: list[Any] = []
+            opt_rollouts = getattr(solver_cfg, "optimizer_rollout_configs", None)
+            if opt_rollouts:
+                rollouts.extend(opt_rollouts)
+            metrics_rollout = getattr(solver_cfg, "metrics_rollout_config", None)
+            if metrics_rollout is not None:
+                rollouts.append(metrics_rollout)
+            for rollout_cfg in rollouts:
+                if rollout_cfg.cost_cfg is not None:
+                    rollout_cfg.cost_cfg.com_support_cfg = ComSupportCostCfg(
+                        weight=float(com_options.weight),
+                        support_bounds=bounds,
+                        margin=float(com_options.margin_m),
+                        center_weight=float(com_options.center_weight),
+                        convert_to_binary=False,
+                        device_cfg=rollout_cfg.device_cfg,
+                    )
+                if rollout_cfg.constraint_cfg is not None:
+                    rollout_cfg.constraint_cfg.com_support_cfg = ComSupportCostCfg(
+                        weight=float(com_options.constraint_weight),
+                        support_bounds=bounds,
+                        margin=float(com_options.constraint_margin_m),
+                        center_weight=0.0,
+                        convert_to_binary=True,
+                        device_cfg=rollout_cfg.device_cfg,
+                    )
+                if rollout_cfg.transition_model_cfg is not None:
+                    rollout_cfg.transition_model_cfg.compute_com = True
 
     @property
     def joint_names(self) -> list[str]:

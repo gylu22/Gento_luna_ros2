@@ -32,3 +32,10 @@
     maximum_grasp_candidates: 16
     left_grasp_contact_links: [Arm_L10_Link, Arm_L11_Link]
     right_grasp_contact_links: [Arm_R10_Link, Arm_R11_Link]
+    enable_com_support: true
+    com_support_bounds_m: [-0.23, 0.23, -0.205, 0.205]
+    com_support_margin_m: 0.05
+    com_support_constraint_margin_m: 0.03
+    com_support_weight: 100.0
+    com_support_center_weight: 1.0
+    com_support_constraint_weight: 100.0

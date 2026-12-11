@@ -60,6 +60,7 @@ def generate_launch_description() -> LaunchDescription:
     simulated_attachment_service = LaunchConfiguration(
         "simulated_attachment_service"
     )
+    enable_com_support = LaunchConfiguration("enable_com_support")
 
     mujoco_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -94,6 +95,7 @@ def generate_launch_description() -> LaunchDescription:
             "object_states_topic": object_states_topic,
             "attachment_service": attachment_service,
             "use_sim_time": use_sim_time,
+            "enable_com_support": enable_com_support,
         }.items(),
     )
     executor_launch = IncludeLaunchDescription(
@@ -141,6 +143,11 @@ def generate_launch_description() -> LaunchDescription:
                 "enable_viewer",
                 default_value="false",
                 description="Open the passive MuJoCo viewer.",
+            ),
+            DeclareLaunchArgument(
+                "enable_com_support",
+                default_value="true",
+                description="Enable CuRobo 2D center-of-mass support-region constraint.",
             ),
             DeclareLaunchArgument(
                 "use_rviz",
