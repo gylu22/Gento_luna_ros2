@@ -19,6 +19,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "action/PlanWholeBody.action"
   "action/GraspObject.action"
   "action/PlaceObject.action"
+  "action/DualArmPickPlace.action"
   DEPENDENCIES
     builtin_interfaces
     geometry_msgs

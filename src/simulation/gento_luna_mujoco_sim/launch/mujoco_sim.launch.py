@@ -35,6 +35,7 @@ def generate_launch_description() -> LaunchDescription:
     clock_topic = LaunchConfiguration("clock_topic")
     reset_service = LaunchConfiguration("reset_service")
     object_states_topic = LaunchConfiguration("object_states_topic")
+    tipping_topic = LaunchConfiguration("tipping_topic")
     simulated_attachment_service = LaunchConfiguration(
         "simulated_attachment_service"
     )
@@ -82,6 +83,9 @@ def generate_launch_description() -> LaunchDescription:
                 "object_states_topic", default_value="scene/object_states"
             ),
             DeclareLaunchArgument(
+                "tipping_topic", default_value="base/tipping_detected"
+            ),
+            DeclareLaunchArgument(
                 "simulated_attachment_service",
                 default_value="set_simulated_attachment",
             ),
@@ -107,6 +111,7 @@ def generate_launch_description() -> LaunchDescription:
                     ("clock", clock_topic),
                     ("reset_simulation", reset_service),
                     ("scene/object_states", object_states_topic),
+                    ("base/tipping_detected", tipping_topic),
                     (
                         "set_simulated_attachment",
                         simulated_attachment_service,

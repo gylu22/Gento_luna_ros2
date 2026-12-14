@@ -1,0 +1,56 @@
+# Dual-arm synchronized pick-and-place transaction with sequential fallback.
+string left_object_name
+string right_object_name
+geometry_msgs/PoseStamped left_place_pose
+geometry_msgs/PoseStamped right_place_pose
+
+# Pre-grasp approach offset along +z in base_Link (top-down default: 0.15 m).
+float64 approach_offset_m
+# Lift, pre-place, and retreat offsets expressed in base_Link.
+geometry_msgs/Vector3 lift_offset
+geometry_msgs/Vector3 pre_place_offset
+geometry_msgs/Vector3 retreat_offset
+
+# Match place yaw to selected grasp yaw + workspace azimuth delta (symmetric objects).
+bool match_grasp_orientation
+# Automatically fall back to sequential single-arm pick/place or staggered place on failure.
+bool allow_sequential_fallback
+string request_id
+---
+uint16 SUCCESS=0
+uint16 INVALID_REQUEST=1
+uint16 DEPENDENCY_UNAVAILABLE=2
+uint16 APPROACH_PLANNING_FAILED=3
+uint16 GRASP_FAILED=4
+uint16 TRANSPORT_PLANNING_FAILED=5
+uint16 PLACE_FAILED=6
+uint16 TRAJECTORY_EXECUTION_FAILED=7
+uint16 CANCELLED=8
+uint16 BUSY=9
+uint16 INTERNAL_ERROR=255
+
+uint8 MODE_DUAL_SYNC=0
+uint8 MODE_FALLBACK_SEQUENTIAL=1
+uint8 MODE_FALLBACK_STAGGERED_PLACE=2
+
+bool success
+uint16 error_code
+uint8 execution_mode
+string message
+bool left_placed
+bool right_placed
+---
+uint8 PHASE_VALIDATING=0
+uint8 PHASE_DUAL_APPROACH=1
+uint8 PHASE_INSERT_AND_GRASP=2
+uint8 PHASE_LIFT=3
+uint8 PHASE_DUAL_TRANSPORT=4
+uint8 PHASE_PLACE_AND_RETREAT=5
+uint8 PHASE_FALLBACK_SEQUENTIAL=6
+uint8 PHASE_FALLBACK_STAGGERED_PLACE=7
+uint8 PHASE_COMPLETE=8
+
+uint8 phase
+string phase_name
+string message
+float32 progress

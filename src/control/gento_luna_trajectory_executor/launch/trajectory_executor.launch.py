@@ -17,6 +17,7 @@ def generate_launch_description() -> LaunchDescription:
     params_file = LaunchConfiguration("params_file")
     joint_states_topic = LaunchConfiguration("joint_states_topic")
     joint_commands_topic = LaunchConfiguration("joint_commands_topic")
+    tipping_topic = LaunchConfiguration("tipping_topic")
     action_name = LaunchConfiguration("action_name")
     use_sim_time = LaunchConfiguration("use_sim_time")
 
@@ -30,6 +31,9 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("joint_states_topic", default_value="joint_states"),
             DeclareLaunchArgument(
                 "joint_commands_topic", default_value="joint_commands"
+            ),
+            DeclareLaunchArgument(
+                "tipping_topic", default_value="base/tipping_detected"
             ),
             DeclareLaunchArgument(
                 "action_name", default_value="follow_joint_trajectory"
@@ -50,6 +54,7 @@ def generate_launch_description() -> LaunchDescription:
                 remappings=[
                     ("joint_states", joint_states_topic),
                     ("joint_commands", joint_commands_topic),
+                    ("base/tipping_detected", tipping_topic),
                     ("follow_joint_trajectory", action_name),
                 ],
             ),

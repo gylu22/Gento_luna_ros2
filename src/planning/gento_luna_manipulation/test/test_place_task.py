@@ -124,8 +124,10 @@ def test_place_sequence_ordering_and_measured_detach() -> None:
         "gripper:open=True:settle=True:guard=False",
         f"attach:planner_att:{UpdateObjectAttachment.Request.DETACH}:pose=True",
         f"attach:sim_att:{UpdateObjectAttachment.Request.DETACH}:pose=False",
+        f"attach:planner_att:{UpdateObjectAttachment.Request.PREPARE_GRASP}:pose=False",
         "plan_cart:post_place_retreat",
         "exec:post-place retreat trajectory:guard=False",
+        f"attach:planner_att:{UpdateObjectAttachment.Request.RESTORE}:pose=False",
     ]
 
 

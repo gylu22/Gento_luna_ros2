@@ -747,22 +747,197 @@ class CuroboBackend:
         enable_graph_attempt: int = 1,
         finetune_attempts: int = 1,
         outer_iterations: int = 2,
+        position_tolerance: float | None = None,
+        orientation_tolerance: float | None = None,
     ):
         """
         Plan to explicit targets for every configured tool frame.
 
-        Each target is ``[x, y, z, qw, qx, qy, qz]``. Partial tool tracking
-        is deliberately deferred until its policy is defined at the ROS layer.
+        Each target is ``[x, y, z, qw, qx, qy, qz]``. Prefers posture-seeded
+        nearby dual-arm IK + C-space connection before falling back to
+        unseeded ``MotionPlanner.plan_pose`` to avoid waist twists and large
+        arm flips.
         """
         goal = self._make_pose_goal(targets_wxyz)
+        start_state = self.make_joint_state(start_positions)
+        if hasattr(self._planner, "ik_solver") and hasattr(
+            self._planner, "plan_cspace"
+        ):
+            solutions = self._solve_dual_arm_seeded_ik(
+                start_positions,
+                goal,
+                position_tolerance=position_tolerance,
+                orientation_tolerance=orientation_tolerance,
+            )
+            if solutions is not None:
+                from curobo.types import JointState
+
+                goal_state = JointState.from_position(
+                    solutions[0].unsqueeze(0), joint_names=self.joint_names
+                )
+                cspace_result = self._planner.plan_cspace(
+                    goal_state,
+                    start_state,
+                    max_attempts=max_attempts,
+                    enable_graph_attempt=enable_graph_attempt,
+                    finetune_attempts=finetune_attempts,
+                )
+                if self.succeeded(cspace_result):
+                    return cspace_result
         return self._planner.plan_pose(
             goal,
-            self.make_joint_state(start_positions),
+            start_state,
             max_attempts=max_attempts,
             enable_graph_attempt=enable_graph_attempt,
             finetune_attempts=finetune_attempts,
             outer_iterations=outer_iterations,
         )
+
+    def _dual_arm_posture_weights_tensor(self, template: Any) -> Any:
+        """Build per-joint posture weights with both arms active and body/head penalized."""
+        weights = [1.0] * len(self.joint_names)
+        try:
+            groups = joint_groups_for_active_tool(
+                self.joint_names, self.tool_frames[0]
+            )
+        except (ValueError, IndexError):
+            return template.new_tensor(weights)
+        for index in groups.body:
+            weights[index] = 5.0
+        for index in groups.head:
+            weights[index] = 10.0
+        return template.new_tensor(weights)
+
+    def _solve_dual_arm_seeded_ik(
+        self,
+        start_positions: Sequence[float],
+        goal: Any,
+        *,
+        position_tolerance: float | None = None,
+        orientation_tolerance: float | None = None,
+    ) -> Any:
+        """Return valid dual-arm IK solutions sorted by posture-weighted distance from start."""
+        import torch
+        from curobo.types import JointState
+
+        pos_tol = (
+            self._position_tolerance
+            if position_tolerance is None
+            else float(position_tolerance)
+        )
+        rot_tol = (
+            self._orientation_tolerance
+            if orientation_tolerance is None
+            else float(orientation_tolerance)
+        )
+        start_state = self.make_joint_state(start_positions)
+        start = start_state.position.reshape(-1)
+        limits = self._planner.kinematics.get_joint_limits().position
+        lower = limits[0].to(device=start.device, dtype=start.dtype)
+        upper = limits[1].to(device=start.device, dtype=start.dtype)
+        num_seeds = self.num_ik_seeds
+        generator = torch.Generator(device=start.device)
+        generator.manual_seed(123)
+
+        try:
+            groups = joint_groups_for_active_tool(
+                self.joint_names, self.tool_frames[0]
+            )
+            arm_indices = list(groups.active_arm) + list(groups.inactive_arm)
+            body_indices = list(groups.body)
+            head_indices = list(groups.head)
+        except (ValueError, IndexError):
+            arm_indices = list(range(len(self.joint_names)))
+            body_indices = []
+            head_indices = []
+
+        seeds = lower + torch.rand(
+            (num_seeds, len(self.joint_names)),
+            device=start.device,
+            dtype=start.dtype,
+            generator=generator,
+        ) * (upper - lower)
+        seeds[0] = start
+        if head_indices:
+            seeds[:, head_indices] = start[head_indices]
+
+        tight_end = min(num_seeds, max(1, num_seeds // 4))
+        local_end = min(num_seeds, max(tight_end, num_seeds // 2))
+        if local_end > 1:
+            noise = torch.randn(
+                (local_end - 1, len(self.joint_names)),
+                device=start.device,
+                dtype=start.dtype,
+                generator=generator,
+            )
+            if tight_end > 1:
+                tight_scale = torch.zeros_like(start)
+                for idx in arm_indices:
+                    tight_scale[idx] = 0.10
+                for idx in body_indices:
+                    tight_scale[idx] = 0.04
+                seeds[1:tight_end] = torch.clamp(
+                    start.unsqueeze(0) + noise[: tight_end - 1] * tight_scale.unsqueeze(0),
+                    lower,
+                    upper,
+                )
+            if local_end > tight_end:
+                med_scale = torch.zeros_like(start)
+                for idx in arm_indices:
+                    med_scale[idx] = 0.30
+                for idx in body_indices:
+                    med_scale[idx] = 0.12
+                seeds[tight_end:local_end] = torch.clamp(
+                    start.unsqueeze(0)
+                    + noise[tight_end - 1 : local_end - 1] * med_scale.unsqueeze(0),
+                    lower,
+                    upper,
+                )
+
+        ik_result = self._planner.ik_solver.solve_pose(
+            goal,
+            current_state=start_state,
+            seed_config=seeds.unsqueeze(0),
+            return_seeds=num_seeds,
+        )
+        if ik_result is None or not bool(ik_result.success.any().item()):
+            return None
+        success = ik_result.success[0]
+        solutions = ik_result.solution[0]
+        candidate_state = JointState.from_position(
+            solutions, joint_names=self.joint_names
+        )
+        candidate_kin = self._planner.compute_kinematics(candidate_state)
+        if candidate_kin.tool_poses is None:
+            return None
+
+        valid = success.clone()
+        for frame in goal.tool_frames:
+            actual = candidate_kin.tool_poses.get_link_pose(frame)
+            target = goal.get_link_pose(frame)
+            pos_err = torch.linalg.norm(
+                actual.position.reshape(-1, 3)
+                - target.position.reshape(-1, 3)[0].unsqueeze(0),
+                dim=-1,
+            )
+            q_dot = torch.sum(
+                actual.quaternion.reshape(-1, 4)
+                * target.quaternion.reshape(-1, 4)[0].unsqueeze(0),
+                dim=-1,
+            )
+            rot_err = 2.0 * torch.acos(torch.clamp(torch.abs(q_dot), 0.0, 1.0))
+            valid = torch.logical_and(valid, pos_err <= pos_tol)
+            valid = torch.logical_and(valid, rot_err <= rot_tol)
+
+        if not bool(valid.any().item()):
+            return None
+        weights = self._dual_arm_posture_weights_tensor(start)
+        delta = solutions - start.unsqueeze(0)
+        scores = torch.sum(weights.unsqueeze(0) * delta.square(), dim=1)
+        scores[~valid] = torch.inf
+        order = torch.argsort(scores)
+        valid_count = int(torch.count_nonzero(valid).item())
+        return solutions[order[:valid_count]]
 
     def _posture_weights_tensor(self, active_tool: str, template: Any) -> Any:
         """Build per-joint posture weights favoring active-arm motion."""

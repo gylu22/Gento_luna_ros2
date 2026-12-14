@@ -11,12 +11,14 @@ from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Time
 from gento_luna_interfaces.msg import SceneObjectState, SceneObjectStateArray
 from gento_luna_interfaces.srv import UpdateObjectAttachment
+import numpy as np
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 
 from .dynamics import PinocchioDynamics
@@ -77,7 +79,11 @@ class MujocoSimNode(Node):
         self.declare_parameter("tipping_abort_tilt_rad", 0.20)
         self.declare_parameter("wheel_contact_min_force_n", 5.0)
         self.declare_parameter("wheel_liftoff_duration_sec", 0.1)
+        self.declare_parameter(
+            "com_support_bounds_m", [-0.23, 0.23, -0.205, 0.205]
+        )
         self.declare_parameter("com_margin_warning_m", 0.03)
+        self.declare_parameter("com_margin_abort_m", 0.0)
         self.declare_parameter(
             "initial_joint_names",
             descriptor=ParameterDescriptor(type=ParameterType.PARAMETER_STRING_ARRAY),
@@ -200,6 +206,9 @@ class MujocoSimNode(Node):
         self._latest_wheel_forces: dict[str, float] = {
             label: 0.0 for label in self._wheel_bodies
         }
+        com_bounds = [
+            float(v) for v in self.get_parameter("com_support_bounds_m").value
+        ]
         self._tipping_monitor = TippingMonitor(
             tilt_warning_rad=float(self.get_parameter("tipping_warning_tilt_rad").value),
             tilt_tipping_rad=float(self.get_parameter("tipping_abort_tilt_rad").value),
@@ -212,6 +221,11 @@ class MujocoSimNode(Node):
             com_margin_warning_m=float(
                 self.get_parameter("com_margin_warning_m").value
             ),
+            com_margin_abort_m=float(
+                self.get_parameter("com_margin_abort_m").value
+            ),
+            support_x_bounds_m=(com_bounds[0], com_bounds[1]),
+            support_y_bounds_m=(com_bounds[2], com_bounds[3]),
         )
         self._apply_dynamics_feedforward()
         mujoco.mj_forward(self._model, self._data)
@@ -250,6 +264,16 @@ class MujocoSimNode(Node):
         self._object_state_publisher = self.create_publisher(
             SceneObjectStateArray, "scene/object_states", state_qos
         )
+        tipping_qos = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self._tipping_publisher = self.create_publisher(
+            Bool, "base/tipping_detected", tipping_qos
+        )
+        self._last_published_tipped: bool | None = None
+        self._publish_tipping_state(False)
         self._command_subscription = self.create_subscription(
             JointState, "joint_commands", self._command_callback, command_qos
         )
@@ -289,6 +313,17 @@ class MujocoSimNode(Node):
             value = float(self.get_parameter(name).value)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"parameter {name!r} must be finite and positive")
+        com_bounds = [
+            float(v) for v in self.get_parameter("com_support_bounds_m").value
+        ]
+        if len(com_bounds) != 4 or not all(math.isfinite(v) for v in com_bounds):
+            raise ValueError(
+                "parameter 'com_support_bounds_m' must be 4 finite floats [xmin, xmax, ymin, ymax]"
+            )
+        if com_bounds[0] >= com_bounds[1] or com_bounds[2] >= com_bounds[3]:
+            raise ValueError(
+                "parameter 'com_support_bounds_m' must satisfy xmin < xmax and ymin < ymax"
+            )
 
     def _create_viewer(self):
         if not bool(self.get_parameter("enable_viewer").value):
@@ -374,6 +409,7 @@ class MujocoSimNode(Node):
     def _reset_callback(self, _: Trigger.Request, response: Trigger.Response):
         self._grasp_contacts.clear()
         self._tipping_monitor.reset()
+        self._publish_tipping_state(False)
         for gripper in self._grippers:
             gripper.reset()
         self._mujoco.mj_resetData(self._model, self._data)
@@ -538,21 +574,39 @@ class MujocoSimNode(Node):
             float(self._data.time), contacts, self._finger_pairs, self._dynamic_objects
         )
 
+    def _publish_tipping_state(self, tipped: bool) -> None:
+        state = bool(tipped)
+        if self._last_published_tipped is state:
+            return
+        self._tipping_publisher.publish(Bool(data=state))
+        self._last_published_tipped = state
+
+    def _robot_com_in_base_frame(self) -> tuple[float, float] | None:
+        if self._base_body_id < 0:
+            return None
+        com_world = np.asarray(
+            self._data.subtree_com[self._base_body_id], dtype=float
+        )
+        base_pos = np.asarray(self._data.xpos[self._base_body_id], dtype=float)
+        base_rot = np.asarray(
+            self._data.xmat[self._base_body_id], dtype=float
+        ).reshape(3, 3)
+        com_local = base_rot.T @ (com_world - base_pos)
+        return (float(com_local[0]), float(com_local[1]))
+
     def _update_stability_monitor(self) -> None:
         if not self._floating_base or self._base_body_id < 0:
             return
-        com_xy = (
-            self._dynamics.center_of_mass(self._data.qpos)[:2]
-            if self._dynamics is not None
-            else None
-        )
+        com_xy = self._robot_com_in_base_frame()
         snapshot = self._tipping_monitor.update(
             float(self._data.time),
             self._data.xquat[self._base_body_id],
             self._latest_wheel_forces,
             com_xy,
         )
+        self._publish_tipping_state(snapshot.tipped)
         if snapshot.tipped:
+            self._hold_current_positions()
             self.get_logger().error(
                 f"TIPPING DETECTED: {snapshot.reason}; "
                 f"wheel_fz={snapshot.wheel_normal_forces_n}",

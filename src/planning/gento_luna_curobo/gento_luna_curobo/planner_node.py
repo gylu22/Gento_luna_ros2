@@ -1639,8 +1639,26 @@ class CuroboPlannerNode(Node):
                         )
                 else:
                     self.get_logger().info("planning mode=multi_tool_pose")
+                    req_pos_tols = [
+                        float(g.position_tolerance)
+                        for g in request.tool_goals
+                        if float(g.position_tolerance) > 0.0
+                    ]
+                    req_ori_tols = [
+                        float(g.orientation_tolerance)
+                        for g in request.tool_goals
+                        if float(g.orientation_tolerance) > 0.0
+                    ]
                     planner_result = self._backend.plan_pose(
-                        start, pose_targets, max_attempts=attempts
+                        start,
+                        pose_targets,
+                        max_attempts=attempts,
+                        position_tolerance=(
+                            min(req_pos_tols) if req_pos_tols else None
+                        ),
+                        orientation_tolerance=(
+                            min(req_ori_tols) if req_ori_tols else None
+                        ),
                     )
             telemetry = self._backend.telemetry(planner_result)
             self._log_planner_telemetry(telemetry)

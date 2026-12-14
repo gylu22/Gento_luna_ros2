@@ -1659,36 +1659,60 @@ class GraspTaskCoordinatorNode(Node):
                 0.88,
                 False,
             )
-            retreat = self._place_cartesian_plan(
-                request,
-                retreat_pose,
-                goal_handle,
-                path_position_tolerance=request.retreat_path_position_tolerance,
-                path_orientation_tolerance=request.retreat_path_orientation_tolerance,
-                phase_name="post_place_retreat",
-                label="post-place retreat planning",
-                failure_code=PlaceObject.Result.RETREAT_PLANNING_FAILED,
-                feedback_phase=PlaceObject.Feedback.PHASE_PLANNING_RETREAT,
-                feedback_name="planning_retreat",
-                progress_start=0.88,
-                progress_span=0.05,
-                attached=False,
+            # Temporarily disable only the just-released target obstacle while
+            # the open fingers withdraw vertically from around it; the table
+            # and all other obstacles remain active.
+            self._call_attachment(
+                self._planner_attachment,
+                UpdateObjectAttachment.Request.PREPARE_GRASP,
+                request.object_name,
+                request.tool_frame,
+                "temporarily disabling released object for retreat",
             )
+            try:
+                retreat = self._place_cartesian_plan(
+                    request,
+                    retreat_pose,
+                    goal_handle,
+                    path_position_tolerance=request.retreat_path_position_tolerance,
+                    path_orientation_tolerance=request.retreat_path_orientation_tolerance,
+                    phase_name="post_place_retreat",
+                    label="post-place retreat planning",
+                    failure_code=PlaceObject.Result.RETREAT_PLANNING_FAILED,
+                    feedback_phase=PlaceObject.Feedback.PHASE_PLANNING_RETREAT,
+                    feedback_name="planning_retreat",
+                    progress_start=0.88,
+                    progress_span=0.05,
+                    attached=False,
+                )
 
-            self._place_feedback(
-                goal_handle,
-                PlaceObject.Feedback.PHASE_EXECUTING_RETREAT,
-                "executing_retreat",
-                "executing Cartesian retreat after release",
-                0.94,
-                False,
-            )
-            self._execute_trajectory(
-                retreat.trajectory,
-                goal_handle,
-                "post-place retreat trajectory",
-                failure_code=PlaceObject.Result.TRAJECTORY_EXECUTION_FAILED,
-            )
+                self._place_feedback(
+                    goal_handle,
+                    PlaceObject.Feedback.PHASE_EXECUTING_RETREAT,
+                    "executing_retreat",
+                    "executing Cartesian retreat after release",
+                    0.94,
+                    False,
+                )
+                self._execute_trajectory(
+                    retreat.trajectory,
+                    goal_handle,
+                    "post-place retreat trajectory",
+                    failure_code=PlaceObject.Result.TRAJECTORY_EXECUTION_FAILED,
+                )
+            finally:
+                try:
+                    self._call_attachment(
+                        self._planner_attachment,
+                        UpdateObjectAttachment.Request.RESTORE,
+                        request.object_name,
+                        request.tool_frame,
+                        "restoring released object obstacle after retreat",
+                    )
+                except Exception as exc:
+                    self.get_logger().warning(
+                        f"failed to restore released obstacle {request.object_name!r}: {exc}"
+                    )
 
             self._place_feedback(
                 goal_handle,

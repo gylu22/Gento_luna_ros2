@@ -67,6 +67,31 @@ def test_tipping_monitor_detects_wheel_liftoff_and_tilt() -> None:
     assert snap2.lifted_wheels == ("rear_left", "rear_right")
 
 
+def test_tipping_monitor_aborts_when_com_leaves_support_rectangle() -> None:
+    monitor = TippingMonitor(
+        com_margin_warning_m=0.03,
+        com_margin_abort_m=0.0,
+        support_x_bounds_m=(-0.23, 0.23),
+        support_y_bounds_m=(-0.205, 0.205),
+    )
+    all_loaded = {
+        "front_left": 300.0,
+        "front_right": 300.0,
+        "rear_left": 300.0,
+        "rear_right": 300.0,
+    }
+    # Inside warning band (margin = 0.02m) -> warning only, not tipped
+    warn_snap = monitor.update(0.0, [1.0, 0.0, 0.0, 0.0], all_loaded, [0.21, 0.0])
+    assert warn_snap.warning
+    assert not warn_snap.tipped
+
+    # Outside support rectangle (margin = -0.01m < 0.0m) -> tipped=True
+    abort_snap = monitor.update(0.1, [1.0, 0.0, 0.0, 0.0], all_loaded, [0.24, 0.0])
+    assert abort_snap.warning
+    assert abort_snap.tipped
+    assert "CoM margin=-0.010m < 0.000m" in abort_snap.reason
+
+
 def test_floating_base_scene_stands_stably_on_four_wheels() -> None:
     mujoco = pytest.importorskip("mujoco")
     model = load_model_with_scene(mujoco, MODEL_PATH, SCENE_PATH, floating_base=True)

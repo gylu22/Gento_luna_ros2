@@ -40,6 +40,10 @@ setup(
             "gento_luna_manipulation.pick_and_place_client:main",
             "multi_pick_and_place_client = "
             "gento_luna_manipulation.multi_pick_and_place_client:main",
+            "dual_arm_coordinator_node = "
+            "gento_luna_manipulation.dual_arm_coordinator_node:main",
+            "dual_arm_pick_place_client = "
+            "gento_luna_manipulation.dual_arm_pick_place_client:main",
         ],
     },
 )

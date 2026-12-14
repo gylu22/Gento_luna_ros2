@@ -78,9 +78,22 @@ class PinocchioDynamics:
         return self._pin.nonLinearEffects(self._model, self._data, self._q, self._v)
 
     def center_of_mass(self, mujoco_qpos: np.ndarray) -> np.ndarray:
-        """Return the 3D robot center of mass in ``base_Link`` coordinates."""
+        """Return the whole-body 3D center of mass in ``base_Link`` coordinates.
+
+        Pinocchio's ``centerOfMass`` on a fixed-base URDF excludes ``model.inertias[0]``
+        (the root ``base_Link`` inertia fused into ``universe``). Combine it explicitly
+        with the movable-body subtree so the returned CoM matches the full robot.
+        """
         self._q[self._pin_q_idx] = mujoco_qpos[self._mj_qpos_idx]
-        return np.asarray(
+        com_movable = np.asarray(
             self._pin.centerOfMass(self._model, self._data, self._q),
             dtype=float,
         )
+        movable_mass = float(self._data.mass[0])
+        base_inertia = self._model.inertias[0]
+        base_mass = float(base_inertia.mass)
+        total_mass = base_mass + movable_mass
+        if total_mass <= 0.0:
+            return com_movable
+        base_com = np.asarray(base_inertia.lever, dtype=float)
+        return (base_mass * base_com + movable_mass * com_movable) / total_mass

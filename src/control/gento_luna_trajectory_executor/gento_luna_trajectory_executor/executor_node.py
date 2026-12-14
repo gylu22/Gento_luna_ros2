@@ -18,6 +18,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Bool
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from .joint_model import JointModel, load_joint_model, ordered_values
@@ -60,6 +61,7 @@ class TrajectoryExecutorNode(Node):
         self.declare_parameter("simulation_clock_stall_timeout_sec", 5.0)
         self.declare_parameter("command_latch_duration_sec", 0.10)
         self.declare_parameter("publish_velocity_commands", False)
+        self.declare_parameter("abort_on_tipping", True)
         self._validate_parameters()
 
         self._model: JointModel = load_joint_model(
@@ -68,6 +70,7 @@ class TrajectoryExecutorNode(Node):
         )
         self._latest_state: JointState | None = None
         self._latest_state_wall_time = 0.0
+        self._tipping_detected = False
         self._state_lock = threading.Lock()
         self._goal_lock = threading.Lock()
         self._goal_reserved = False
@@ -91,6 +94,18 @@ class TrajectoryExecutorNode(Node):
             "joint_states",
             self._state_callback,
             state_qos,
+            callback_group=self._callbacks,
+        )
+        tipping_qos = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self._tipping_subscription = self.create_subscription(
+            Bool,
+            "base/tipping_detected",
+            self._tipping_callback,
+            tipping_qos,
             callback_group=self._callbacks,
         )
         self._action_server = ActionServer(
@@ -147,6 +162,16 @@ class TrajectoryExecutorNode(Node):
         with self._state_lock:
             self._latest_state = message
             self._latest_state_wall_time = time.monotonic()
+
+    def _tipping_callback(self, message: Bool) -> None:
+        with self._state_lock:
+            self._tipping_detected = bool(message.data)
+
+    def _is_tipping_active(self) -> bool:
+        if not bool(self.get_parameter("abort_on_tipping").value):
+            return False
+        with self._state_lock:
+            return self._tipping_detected
 
     def _goal_callback(self, request: FollowJointTrajectory.Goal) -> GoalResponse:
         with self._goal_lock:
@@ -295,6 +320,13 @@ class TrajectoryExecutorNode(Node):
         request = goal_handle.request
         try:
             actual_start = self._current_positions()
+            if self._is_tipping_active():
+                self._publish_command(actual_start, [0.0] * len(actual_start))
+                return self._abort(
+                    goal_handle,
+                    FollowJointTrajectory.Result.INVALID_GOAL,
+                    "trajectory rejected: base tipping or CoM support violation active",
+                )
             samples = self._canonical_samples(request)
             start_error = max(
                 abs(actual - desired)
@@ -344,6 +376,14 @@ class TrajectoryExecutorNode(Node):
             while rclpy.ok():
                 if goal_handle.is_cancel_requested:
                     return self._cancel(goal_handle, "trajectory cancelled")
+                if self._is_tipping_active():
+                    actual_hold = self._current_positions()
+                    self._publish_command(actual_hold, [0.0] * len(actual_hold))
+                    return self._abort(
+                        goal_handle,
+                        FollowJointTrajectory.Result.PATH_TOLERANCE_VIOLATED,
+                        "trajectory aborted: base tipping or CoM support violation detected",
+                    )
                 now_ros = self._ros_time_sec()
                 if now_ros != last_ros:
                     last_ros = now_ros

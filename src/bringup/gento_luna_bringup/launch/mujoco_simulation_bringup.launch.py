@@ -55,8 +55,10 @@ def generate_launch_description() -> LaunchDescription:
     trajectory_action = LaunchConfiguration("trajectory_action")
     grasp_action = LaunchConfiguration("grasp_action")
     place_action = LaunchConfiguration("place_action")
+    dual_arm_action = LaunchConfiguration("dual_arm_action")
     reset_service = LaunchConfiguration("reset_service")
     object_states_topic = LaunchConfiguration("object_states_topic")
+    tipping_topic = LaunchConfiguration("tipping_topic")
     attachment_service = LaunchConfiguration("attachment_service")
     simulated_attachment_service = LaunchConfiguration(
         "simulated_attachment_service"
@@ -82,6 +84,7 @@ def generate_launch_description() -> LaunchDescription:
             "clock_topic": "/clock",
             "reset_service": reset_service,
             "object_states_topic": object_states_topic,
+            "tipping_topic": tipping_topic,
             "simulated_attachment_service": simulated_attachment_service,
         }.items(),
     )
@@ -112,6 +115,7 @@ def generate_launch_description() -> LaunchDescription:
             "params_file": executor_params_file,
             "joint_states_topic": joint_states_topic,
             "joint_commands_topic": joint_commands_topic,
+            "tipping_topic": tipping_topic,
             "action_name": trajectory_action,
             "use_sim_time": use_sim_time,
         }.items(),
@@ -127,6 +131,7 @@ def generate_launch_description() -> LaunchDescription:
             "grasp_templates_file": grasp_templates_file,
             "grasp_action": grasp_action,
             "place_action": place_action,
+            "dual_arm_action": dual_arm_action,
             "planning_action": planning_action,
             "grasp_planning_action": grasp_planning_action,
             "cartesian_planning_action": cartesian_planning_action,
@@ -208,9 +213,15 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument("grasp_action", default_value="grasp_object"),
             DeclareLaunchArgument("place_action", default_value="place_object"),
+            DeclareLaunchArgument(
+                "dual_arm_action", default_value="dual_arm_pick_place"
+            ),
             DeclareLaunchArgument("reset_service", default_value="reset_simulation"),
             DeclareLaunchArgument(
                 "object_states_topic", default_value="scene/object_states"
+            ),
+            DeclareLaunchArgument(
+                "tipping_topic", default_value="base/tipping_detected"
             ),
             DeclareLaunchArgument(
                 "attachment_service", default_value="update_object_attachment"

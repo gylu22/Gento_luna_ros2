@@ -62,6 +62,7 @@ class TippingMonitor:
         wheel_contact_min_force_n: float = 5.0,
         wheel_liftoff_duration_sec: float = 0.1,
         com_margin_warning_m: float = 0.03,
+        com_margin_abort_m: float = 0.0,
         support_x_bounds_m: tuple[float, float] = (-0.23, 0.23),
         support_y_bounds_m: tuple[float, float] = (-0.205, 0.205),
     ) -> None:
@@ -70,6 +71,7 @@ class TippingMonitor:
         self.wheel_contact_min_force_n = float(wheel_contact_min_force_n)
         self.wheel_liftoff_duration_sec = float(wheel_liftoff_duration_sec)
         self.com_margin_warning_m = float(com_margin_warning_m)
+        self.com_margin_abort_m = float(com_margin_abort_m)
         self.support_x_bounds_m = support_x_bounds_m
         self.support_y_bounds_m = support_y_bounds_m
         self._liftoff_since: dict[str, float] = {}
@@ -131,7 +133,13 @@ class TippingMonitor:
                 tipped = True
             reasons.append(f"wheel liftoff={lifted}")
 
-        if com_margin is not None and com_margin < self.com_margin_warning_m:
+        if com_margin is not None and com_margin < self.com_margin_abort_m:
+            tipped = True
+            warning = True
+            reasons.append(
+                f"CoM margin={com_margin:.3f}m < {self.com_margin_abort_m:.3f}m"
+            )
+        elif com_margin is not None and com_margin < self.com_margin_warning_m:
             warning = True
             reasons.append(f"CoM margin={com_margin:.3f}m")
 

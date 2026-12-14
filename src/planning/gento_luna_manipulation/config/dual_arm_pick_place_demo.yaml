@@ -1,0 +1,14 @@
+# Dual-arm synchronized pick-and-place demo (Plan A).
+# Left arm picks target_cube -> left_table_top; right arm picks target_cube_01 -> right_table_top.
+frame_id: base_Link
+left_object_name: target_cube
+right_object_name: target_cube_01
+left_place_pose: [0.16, 0.84, 1.05, 0.7071068, 0.7071068, 0.0, 0.0]
+right_place_pose: [0.16, -0.84, 1.05, 0.7071068, 0.7071068, 0.0, 0.0]
+approach_offset_m: 0.15
+lift_offset: [0.0, 0.0, 0.26]
+pre_place_offset: [0.0, 0.0, 0.12]
+retreat_offset: [0.0, 0.0, 0.12]
+match_grasp_orientation: true
+allow_sequential_fallback: true
+return_home_at_end: true

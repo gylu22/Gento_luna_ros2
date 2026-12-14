@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+############### single arm pickup and place ######################
+
+
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,7 +38,8 @@ exec ros2 run gento_luna_manipulation pick_and_place_client \
 
 
 
-# ############################# 顺序抓取 ###########################
+# ########## seq single arm pickup and place mutiple rounds #########
+
 # set -eo pipefail
 
 # SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,3 +61,25 @@ exec ros2 run gento_luna_manipulation pick_and_place_client \
 
 # # 3. Run sequential multi-cube pick-and-place demo
 # exec ros2 run gento_luna_manipulation multi_pick_and_place_client "$@"
+
+########### dual arm pickup and place once ############################
+
+
+# set -eo pipefail
+
+# SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# if [[ -f "/home/kk/miniconda3/etc/profile.d/conda.sh" ]]; then
+#   source "/home/kk/miniconda3/etc/profile.d/conda.sh"
+# elif command -v conda >/dev/null 2>&1; then
+#   source "$(conda info --base)/etc/profile.d/conda.sh"
+# else
+#   echo "Error: conda not found." >&2
+#   exit 1
+# fi
+# conda activate pt210
+
+# source /opt/ros/humble/setup.bash
+# source "${SCRIPT_DIR}/install/setup.bash"
+
+# exec ros2 run gento_luna_manipulation dual_arm_pick_place_client "$@"
