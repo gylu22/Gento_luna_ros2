@@ -156,6 +156,222 @@ def _apply_environment(root: ET.Element, world: ET.Element, scene: Mapping[str, 
     statistic.set("extent", str(float(camera.get("extent", 3.0))))
 
 
+_CUBE_PALETTE = (
+    ("cube_tech_blue_mat", "0.26 0.52 0.78 1"),
+    ("cube_slate_cyan_mat", "0.35 0.58 0.70 1"),
+    ("cube_mist_blue_mat", "0.45 0.56 0.68 1"),
+    ("cube_steel_accent_mat", "0.32 0.46 0.62 1"),
+    ("cube_soft_teal_mat", "0.38 0.56 0.62 1"),
+)
+
+_PLACE_SLOT_MARKERS = (
+    ("place_slot_marker_1", (0.32, 0.84, 1.0008)),
+    ("place_slot_marker_2", (0.00, 0.84, 1.0008)),
+    ("place_slot_marker_3", (0.16, 0.84, 1.0008)),
+)
+
+
+def _apply_visual_theme(root: ET.Element, world: ET.Element) -> None:
+    """Apply studio lighting, skybox, floor grid, and surface materials (visual-only)."""
+    visual_el = root.find("visual")
+    if visual_el is None:
+        visual_el = ET.SubElement(root, "visual")
+    global_el = visual_el.find("global")
+    if global_el is None:
+        global_el = ET.SubElement(visual_el, "global")
+    global_el.set("offwidth", "1920")
+    global_el.set("offheight", "1080")
+    global_el.set("azimuth", "138")
+    global_el.set("elevation", "-24")
+
+    quality_el = visual_el.find("quality")
+    if quality_el is None:
+        quality_el = ET.SubElement(visual_el, "quality")
+    quality_el.set("shadowsize", "4096")
+    quality_el.set("offsamples", "4")
+
+    map_el = visual_el.find("map")
+    if map_el is None:
+        map_el = ET.SubElement(visual_el, "map")
+    map_el.set("fogstart", "6.0")
+    map_el.set("fogend", "16.0")
+    map_el.set("znear", "0.02")
+    map_el.set("zfar", "30.0")
+
+    headlight_el = visual_el.find("headlight")
+    if headlight_el is None:
+        headlight_el = ET.SubElement(visual_el, "headlight")
+    headlight_el.set("ambient", "0.18 0.18 0.18")
+    headlight_el.set("diffuse", "0.22 0.22 0.22")
+    headlight_el.set("specular", "0.05 0.05 0.05")
+
+    rgba_el = visual_el.find("rgba")
+    if rgba_el is None:
+        rgba_el = ET.SubElement(visual_el, "rgba")
+    rgba_el.set("haze", "0.890 0.906 0.925 1")
+    rgba_el.set("fog", "0.890 0.906 0.925 1")
+
+    asset = root.find("asset")
+    if asset is None:
+        asset = ET.SubElement(root, "asset")
+    existing_tex = {el.get("name") for el in asset.findall("texture")}
+    existing_mat = {el.get("name") for el in asset.findall("material")}
+
+    if "lab_skybox" not in existing_tex:
+        ET.SubElement(
+            asset,
+            "texture",
+            name="lab_skybox",
+            type="skybox",
+            builtin="gradient",
+            rgb1="0.549 0.608 0.667",
+            rgb2="0.890 0.906 0.925",
+            width="512",
+            height="512",
+        )
+    if "lab_floor_tex" not in existing_tex:
+        ET.SubElement(
+            asset,
+            "texture",
+            name="lab_floor_tex",
+            type="2d",
+            builtin="checker",
+            rgb1="0.718 0.749 0.780",
+            rgb2="0.694 0.725 0.757",
+            mark="edge",
+            markrgb="0.640 0.675 0.710",
+            width="512",
+            height="512",
+        )
+
+    materials = (
+        (
+            "lab_floor_mat",
+            {
+                "texture": "lab_floor_tex",
+                "texrepeat": "24 24",
+                "texuniform": "true",
+                "reflectance": "0.02",
+                "shininess": "0.10",
+                "specular": "0.06",
+            },
+        ),
+        (
+            "fixture_light_mat",
+            {
+                "rgba": "0.80 0.84 0.88 1",
+                "specular": "0.12",
+                "shininess": "0.20",
+                "reflectance": "0.0",
+            },
+        ),
+        (
+            "slot_pad_mat",
+            {
+                "rgba": "0.28 0.52 0.78 0.42",
+                "specular": "0.06",
+                "shininess": "0.10",
+            },
+        ),
+        (
+            "workcell_ring_mat",
+            {
+                "rgba": "0.28 0.52 0.78 0.22",
+                "specular": "0.04",
+                "shininess": "0.08",
+            },
+        ),
+    )
+    for name, attrs in materials:
+        if name not in existing_mat:
+            ET.SubElement(asset, "material", name=name, **attrs)
+    for name, rgba in _CUBE_PALETTE:
+        if name not in existing_mat:
+            ET.SubElement(
+                asset,
+                "material",
+                name=name,
+                rgba=rgba,
+                specular="0.20",
+                shininess="0.30",
+            )
+
+    # Neutral white 3-point lighting with natural shadows and no harsh glare.
+    for old_light in list(world.findall("light")):
+        world.remove(old_light)
+    ET.SubElement(
+        world,
+        "light",
+        name="studio_key",
+        pos="1.8 -1.6 3.0",
+        dir="-0.55 0.50 -0.95",
+        directional="true",
+        castshadow="true",
+        diffuse="0.55 0.55 0.55",
+        specular="0.12 0.12 0.12",
+    )
+    ET.SubElement(
+        world,
+        "light",
+        name="studio_fill",
+        pos="-1.8 1.8 2.2",
+        dir="0.55 -0.55 -0.75",
+        directional="true",
+        castshadow="false",
+        diffuse="0.20 0.20 0.20",
+        specular="0.03 0.03 0.03",
+    )
+    ET.SubElement(
+        world,
+        "light",
+        name="studio_rim",
+        pos="-1.4 -1.4 2.4",
+        dir="0.45 0.45 -0.80",
+        directional="true",
+        castshadow="false",
+        diffuse="0.12 0.12 0.12",
+        specular="0.05 0.05 0.05",
+    )
+
+    floor = world.find("geom[@name='floor']")
+    if floor is not None:
+        floor.set("material", "lab_floor_mat")
+        floor.attrib.pop("rgba", None)
+
+    # Visual-only decorative pads (contype=0, conaffinity=0): zero physics effect.
+    ET.SubElement(
+        world,
+        "geom",
+        name="workcell_base_pad",
+        type="cylinder",
+        size="0.42 0.0005",
+        pos="0 0 0.0005",
+        material="workcell_ring_mat",
+        contype="0",
+        conaffinity="0",
+        group="2",
+    )
+    for marker_name, pos in _PLACE_SLOT_MARKERS:
+        ET.SubElement(
+            world,
+            "geom",
+            name=marker_name,
+            type="box",
+            size="0.048 0.048 0.0008",
+            pos=_numbers(pos),
+            material="slot_pad_mat",
+            contype="0",
+            conaffinity="0",
+            group="2",
+        )
+
+
+def _static_material_for(name: str) -> str | None:
+    if name.endswith(("_table_top", "_table_body")) or name.startswith("bin_"):
+        return "fixture_light_mat"
+    return None
+
+
 def _add_cuboids(world: ET.Element, scene: Mapping[str, Any]) -> None:
     visual = scene.get("visual", {})
     static_rgba = _vector(
@@ -168,6 +384,7 @@ def _add_cuboids(world: ET.Element, scene: Mapping[str, Any]) -> None:
         4,
         "visual.dynamic_object_rgba",
     )
+    dynamic_index = 0
     for entry in scene["cuboid"]:
         name = str(entry["name"])
         dims = _vector(entry["dims"], 3, f"{name}.dims")
@@ -179,16 +396,20 @@ def _add_cuboids(world: ET.Element, scene: Mapping[str, Any]) -> None:
             "condim": "4",
         }
         if entry.get("body_type", "static") == "static":
+            mat = _static_material_for(name)
+            appearance = {"material": mat} if mat else {"rgba": _numbers(static_rgba)}
             ET.SubElement(
                 world,
                 "geom",
                 name=name,
                 pos=_numbers(pose[:3]),
                 quat=_numbers(pose[3:]),
-                rgba=_numbers(static_rgba),
+                **appearance,
                 **attributes,
             )
         else:
+            mat_name = _CUBE_PALETTE[dynamic_index % len(_CUBE_PALETTE)][0]
+            dynamic_index += 1
             body = ET.SubElement(
                 world,
                 "body",
@@ -202,7 +423,7 @@ def _add_cuboids(world: ET.Element, scene: Mapping[str, Any]) -> None:
                 "geom",
                 name=f"{name}_geom",
                 mass=str(float(entry["mass"])),
-                rgba=_numbers(dynamic_rgba),
+                material=mat_name,
                 **attributes,
             )
 
@@ -286,6 +507,7 @@ def load_model_with_scene(
         )
     _apply_finger_contact_properties(world)
     _apply_environment(root, world, scene)
+    _apply_visual_theme(root, world)
     _add_cuboids(world, scene)
     xml = ET.tostring(root, encoding="unicode")
     return mujoco.MjModel.from_xml_string(xml)
