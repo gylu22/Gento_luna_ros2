@@ -84,13 +84,18 @@ def main(args: Sequence[str] | None = None) -> None:
         required=True,
     )
     parser.add_argument("--frame-id", default="base_Link")
-    parser.add_argument(
+    candidate_group = parser.add_mutually_exclusive_group(required=True)
+    candidate_group.add_argument(
         "--candidate",
         action="append",
         nargs=7,
         type=float,
         metavar=("X", "Y", "Z", "QW", "QX", "QY", "QZ"),
-        required=True,
+    )
+    candidate_group.add_argument(
+        "--auto-candidates",
+        action="store_true",
+        help="Auto-generate multi-candidate grasp poses on the coordinator from scene/object_states.",
     )
     parser.add_argument(
         "--approach-axis", choices=("x", "y", "z"), default="z"
@@ -113,9 +118,11 @@ def main(args: Sequence[str] | None = None) -> None:
         goal.hold_inactive_arm = parsed.hold_inactive_arm
         goal.object_name = parsed.object_name
         goal.tool_frame = parsed.tool_frame
-        goal.grasp_candidates = [
-            _pose(values, parsed.frame_id) for values in parsed.candidate
-        ]
+        goal.grasp_candidates = (
+            []
+            if parsed.auto_candidates
+            else [_pose(values, parsed.frame_id) for values in parsed.candidate]
+        )
         goal.approach_axis = {
             "x": GraspObject.Goal.AXIS_X,
             "y": GraspObject.Goal.AXIS_Y,

@@ -1,0 +1,27 @@
+# Sequential single-arm multi-cube pick-and-place demo (Plan A).
+# Each task uses auto-generated grasp candidates from scene/object_states and
+# places the cube into a spaced slot on left_table_top, returning to standby
+# once all cubes are placed.
+frame_id: base_Link
+return_home_between_tasks: false
+return_home_at_end: true
+stop_on_failure: true
+
+defaults:
+  tool_frame: Arm_L_Finger_TCP
+  approach_axis: y
+  approach_offset_m: 0.15
+  approach_in_tool_frame: true
+  hold_inactive_arm: false
+  lift_offset: [0.0, 0.0, 0.26]
+  pre_place_offset: [0.0, 0.0, 0.12]
+  retreat_offset: [0.0, 0.0, 0.12]
+  match_grasp_orientation: true
+
+tasks:
+  - object_name: target_cube
+    place_pose: [0.32, 0.84, 1.05, 0.7071068, 0.7071068, 0.0, 0.0]
+  - object_name: target_cube_02
+    place_pose: [0.00, 0.84, 1.05, 0.7071068, 0.7071068, 0.0, 0.0]
+  - object_name: target_cube_03
+    place_pose: [0.16, 0.84, 1.05, 0.7071068, 0.7071068, 0.0, 0.0]

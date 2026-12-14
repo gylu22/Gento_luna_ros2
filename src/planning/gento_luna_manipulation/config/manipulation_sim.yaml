@@ -9,7 +9,7 @@
     right_gripper_action: right_gripper/gripper_command
     gripper_open_width_m: 0.08
     gripper_closed_width_m: 0.0
-    gripper_max_effort_n: 15.0
+    gripper_max_effort_n: 25.0
     gripper_timeout_sec: 8.0
     gripper_settle_sec: 0.3
     grasp_check_period_sec: 0.1
@@ -20,3 +20,5 @@
     place_final_position_tolerance_m: 0.008
     place_final_orientation_tolerance_rad: 0.05
     object_state_timeout_sec: 1.0
+    enable_auto_grasp_candidates: true
+    max_grasp_candidates: 16

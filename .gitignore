@@ -9,3 +9,5 @@ __pycache__/
 
 *.pytest_cache
 doc/
+
+gento_luna_rl

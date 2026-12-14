@@ -15,7 +15,7 @@
     com_margin_warning_m: 0.03
     grasp_contact_duration_sec: 0.1
     grasp_contact_min_force_n: 0.1
-    grasp_slip_position_tolerance_m: 0.015
+    grasp_slip_position_tolerance_m: 0.025
     grasp_slip_orientation_tolerance_rad: 0.2
     left_gripper.open_width_m: 0.08
     left_gripper.default_max_effort_n: 15.0

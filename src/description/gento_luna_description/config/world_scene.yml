@@ -15,7 +15,7 @@ physics:
     tolerance: 1.0e-10
     impratio: 10.0
     # Force-control/grasp-specific contact tuning is intentionally deferred.
-    noslip_iterations: 0
+    noslip_iterations: 8
   ground:
     friction: [0.9, 0.02, 0.002]
 
@@ -104,10 +104,22 @@ cuboid:
     dims: [0.06, 0.06, 0.06]
     pose: [1.00, 0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
     mass: 0.20
-    friction: [1.2, 0.02, 0.002]
+    friction: [1.2, 0.08, 0.002]
   - name: target_cube_01
     body_type: dynamic
     dims: [0.06, 0.06, 0.06]
     pose: [0.95, -0.20, 0.73, 1.0, 0.0, 0.0, 0.0]
     mass: 0.20
-    friction: [1.2, 0.02, 0.002]
+    friction: [1.2, 0.08, 0.002]
+  - name: target_cube_02
+    body_type: dynamic
+    dims: [0.06, 0.06, 0.06]
+    pose: [0.82, 0.30, 0.73, 1.0, 0.0, 0.0, 0.0]
+    mass: 0.20
+    friction: [1.2, 0.08, 0.002]
+  - name: target_cube_03
+    body_type: dynamic
+    dims: [0.06, 0.06, 0.06]
+    pose: [0.82, 0.05, 0.73, 1.0, 0.0, 0.0, 0.0]
+    mass: 0.20
+    friction: [1.2, 0.08, 0.002]

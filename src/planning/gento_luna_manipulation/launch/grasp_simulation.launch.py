@@ -16,6 +16,10 @@ def generate_launch_description() -> LaunchDescription:
     namespace = LaunchConfiguration("namespace")
     params_file = LaunchConfiguration("params_file")
     use_sim_time = LaunchConfiguration("use_sim_time")
+    enable_auto_grasp_candidates = LaunchConfiguration(
+        "enable_auto_grasp_candidates"
+    )
+    grasp_templates_file = LaunchConfiguration("grasp_templates_file")
     grasp_action = LaunchConfiguration("grasp_action")
     place_action = LaunchConfiguration("place_action")
     planning_action = LaunchConfiguration("planning_action")
@@ -40,6 +44,13 @@ def generate_launch_description() -> LaunchDescription:
                 default_value=str(share / "config" / "manipulation_sim.yaml"),
             ),
             DeclareLaunchArgument("use_sim_time", default_value="true"),
+            DeclareLaunchArgument(
+                "enable_auto_grasp_candidates", default_value="true"
+            ),
+            DeclareLaunchArgument(
+                "grasp_templates_file",
+                default_value=str(share / "config" / "grasp_templates.yaml"),
+            ),
             DeclareLaunchArgument(
                 "grasp_action", default_value="grasp_object"
             ),
@@ -81,7 +92,11 @@ def generate_launch_description() -> LaunchDescription:
                     {
                         "use_sim_time": ParameterValue(
                             use_sim_time, value_type=bool
-                        )
+                        ),
+                        "enable_auto_grasp_candidates": ParameterValue(
+                            enable_auto_grasp_candidates, value_type=bool
+                        ),
+                        "grasp_templates_file": grasp_templates_file,
                     },
                 ],
                 remappings=[

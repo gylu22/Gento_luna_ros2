@@ -62,6 +62,10 @@ def generate_launch_description() -> LaunchDescription:
         "simulated_attachment_service"
     )
     enable_com_support = LaunchConfiguration("enable_com_support")
+    enable_auto_grasp_candidates = LaunchConfiguration(
+        "enable_auto_grasp_candidates"
+    )
+    grasp_templates_file = LaunchConfiguration("grasp_templates_file")
 
     mujoco_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -119,6 +123,8 @@ def generate_launch_description() -> LaunchDescription:
         launch_arguments={
             "namespace": namespace,
             "use_sim_time": use_sim_time,
+            "enable_auto_grasp_candidates": enable_auto_grasp_candidates,
+            "grasp_templates_file": grasp_templates_file,
             "grasp_action": grasp_action,
             "place_action": place_action,
             "planning_action": planning_action,
@@ -152,6 +158,18 @@ def generate_launch_description() -> LaunchDescription:
                 "enable_com_support",
                 default_value="true",
                 description="Enable CuRobo 2D center-of-mass support-region constraint.",
+            ),
+            DeclareLaunchArgument(
+                "enable_auto_grasp_candidates",
+                default_value="true",
+                description="Enable automatic multi-candidate grasp generation from scene/object_states.",
+            ),
+            DeclareLaunchArgument(
+                "grasp_templates_file",
+                default_value=str(
+                    manipulation_share / "config" / "grasp_templates.yaml"
+                ),
+                description="YAML file defining per-object grasp templates for auto-generation.",
             ),
             DeclareLaunchArgument(
                 "use_rviz",

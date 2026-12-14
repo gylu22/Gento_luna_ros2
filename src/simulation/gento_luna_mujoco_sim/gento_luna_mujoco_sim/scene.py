@@ -242,6 +242,22 @@ def _apply_floating_base(
                 act.set("forcerange", "-100 100")
 
 
+_FINGER_COLLISION_GEOMS = (
+    "Arm_L10_Link_col0",
+    "Arm_L11_Link_col0",
+    "Arm_R10_Link_col0",
+    "Arm_R11_Link_col0",
+)
+
+
+def _apply_finger_contact_properties(world: ET.Element) -> None:
+    """Enable torsional friction (condim=4) on gripper finger collision geoms."""
+    for geom in world.iter("geom"):
+        if geom.get("name") in _FINGER_COLLISION_GEOMS:
+            geom.set("condim", "4")
+            geom.set("friction", "1.2 0.08 0.002")
+
+
 def load_model_with_scene(
     mujoco: Any,
     model_path: str | Path,
@@ -268,6 +284,7 @@ def load_model_with_scene(
             wheel_brake_kp=wheel_brake_kp,
             wheel_brake_kv=wheel_brake_kv,
         )
+    _apply_finger_contact_properties(world)
     _apply_environment(root, world, scene)
     _add_cuboids(world, scene)
     xml = ET.tostring(root, encoding="unicode")

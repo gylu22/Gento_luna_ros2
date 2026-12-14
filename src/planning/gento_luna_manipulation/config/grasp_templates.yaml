@@ -1,0 +1,25 @@
+# Per-object local grasp templates expanded into CuRobo goalset candidates.
+# Poses use [x, y, z, qw, qx, qy, qz] in the object reference frame.
+# When align_to_world_z is true (default), only the object's position and
+# world-Z yaw are used, keeping top-down grasps aligned with world vertical.
+default:
+  base_grasp_in_object: [0.0, 0.0, 0.01, 0.7071068, 0.7071068, 0.0, 0.0]
+  yaw_angles_deg: [0.0, 180.0]
+  tilt_angles_deg: [0.0]
+  align_to_world_z: true
+  min_tcp_z_m: 0.71
+
+objects:
+  target_cube:
+    base_grasp_in_object: [0.0, 0.0, 0.01, 0.7071068, 0.7071068, 0.0, 0.0]
+    yaw_angles_deg: [0.0, 180.0]
+    tilt_angles_deg: [0.0]
+    align_to_world_z: true
+    min_tcp_z_m: 0.71
+
+  target_cube_01:
+    base_grasp_in_object: [0.0, 0.0, 0.01, 0.7071068, 0.7071068, 0.0, 0.0]
+    yaw_angles_deg: [0.0, 180.0]
+    tilt_angles_deg: [0.0]
+    align_to_world_z: true
+    min_tcp_z_m: 0.71

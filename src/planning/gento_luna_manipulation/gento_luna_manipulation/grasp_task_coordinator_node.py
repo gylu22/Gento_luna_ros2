@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 import threading
 import time
 from typing import Any, Callable, Sequence
+
+from ament_index_python.packages import get_package_share_directory
 
 from control_msgs.action import FollowJointTrajectory, GripperCommand
 from control_msgs.msg import JointTolerance
@@ -32,6 +35,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
 from .geometry import offset_pose
+from .grasp_candidate_generator import GraspCandidateGenerator
 from .task_state import GraspAttachmentState
 
 
@@ -85,6 +89,9 @@ class GraspTaskCoordinatorNode(Node):
         self.declare_parameter("place_final_position_tolerance_m", 0.008)
         self.declare_parameter("place_final_orientation_tolerance_rad", 0.05)
         self.declare_parameter("object_state_timeout_sec", 1.0)
+        self.declare_parameter("enable_auto_grasp_candidates", True)
+        self.declare_parameter("grasp_templates_file", "")
+        self.declare_parameter("max_grasp_candidates", 16)
         self.declare_parameter("left_gripper_action", "left_gripper/gripper_command")
         self.declare_parameter("right_gripper_action", "right_gripper/gripper_command")
         self._validate_parameters()
@@ -152,6 +159,24 @@ class GraspTaskCoordinatorNode(Node):
             self._simulated_attachment_service,
             callback_group=callback_group,
         )
+        self._enable_auto_grasp_candidates = bool(
+            self.get_parameter("enable_auto_grasp_candidates").value
+        )
+        self._candidate_generator: GraspCandidateGenerator | None = None
+        if self._enable_auto_grasp_candidates:
+            templates_param = str(
+                self.get_parameter("grasp_templates_file").value
+            ).strip()
+            templates_path = (
+                Path(templates_param)
+                if templates_param
+                else Path(get_package_share_directory("gento_luna_manipulation"))
+                / "config"
+                / "grasp_templates.yaml"
+            )
+            self._candidate_generator = GraspCandidateGenerator.from_yaml(
+                templates_path
+            )
         self._object_states_lock = threading.Lock()
         self._object_states: dict[str, tuple[PoseStamped, float]] = {}
         self._object_states_sub = self.create_subscription(
@@ -219,6 +244,9 @@ class GraspTaskCoordinatorNode(Node):
         closed = float(self.get_parameter("gripper_closed_width_m").value)
         if not (math.isfinite(opened) and math.isfinite(closed) and 0 <= closed < opened):
             raise ValueError("gripper widths must satisfy 0 <= closed < open")
+        max_candidates = int(self.get_parameter("max_grasp_candidates").value)
+        if max_candidates <= 0:
+            raise ValueError("parameter 'max_grasp_candidates' must be positive")
 
     def _goal_callback(self, request: GraspObject.Goal) -> GoalResponse:
         if not request.object_name.strip() or request.tool_frame not in (
@@ -226,7 +254,7 @@ class GraspTaskCoordinatorNode(Node):
             "Arm_R_Finger_TCP",
         ):
             return GoalResponse.REJECT
-        if not request.grasp_candidates:
+        if not request.grasp_candidates and not self._enable_auto_grasp_candidates:
             return GoalResponse.REJECT
         with self._goal_lock:
             if self._goal_reserved:
@@ -775,12 +803,52 @@ class GraspTaskCoordinatorNode(Node):
                     f"planner scene restore failed: {error}"
                 )
 
-    def _grasp_plan(self, request: GraspObject.Goal, goal_handle: Any) -> Any:
+    def _resolve_grasp_candidates(
+        self, request: GraspObject.Goal
+    ) -> list[PoseStamped]:
+        if request.grasp_candidates:
+            return list(request.grasp_candidates)
+        if not self._enable_auto_grasp_candidates or self._candidate_generator is None:
+            raise TaskFailure(
+                GraspObject.Result.INVALID_REQUEST,
+                "grasp_candidates is empty and enable_auto_grasp_candidates is false",
+            )
+        try:
+            measured = self._latest_object_pose(request.object_name)
+        except Exception as exc:
+            raise TaskFailure(
+                GraspObject.Result.GRASP_PLANNING_FAILED,
+                f"cannot auto-generate grasp candidates: {exc}",
+            ) from exc
+        max_candidates = int(self.get_parameter("max_grasp_candidates").value)
+        generated = self._candidate_generator.generate(
+            request.object_name,
+            self._pose_values(measured),
+            max_candidates=max_candidates,
+        )
+        if not generated:
+            raise TaskFailure(
+                GraspObject.Result.GRASP_PLANNING_FAILED,
+                f"no valid grasp candidates generated for {request.object_name!r}",
+            )
+        frame_id = measured.header.frame_id or "base_Link"
+        self.get_logger().info(
+            f"auto-generated {len(generated)} grasp candidates for "
+            f"{request.object_name!r} from measured scene pose"
+        )
+        return [self._pose_message(values, frame_id) for values in generated]
+
+    def _grasp_plan(
+        self,
+        request: GraspObject.Goal,
+        goal_handle: Any,
+        candidates: Sequence[PoseStamped],
+    ) -> Any:
         goal = PlanGraspMotion.Goal()
         goal.hold_inactive_arm = request.hold_inactive_arm
         goal.use_current_state = True
         goal.tool_frame = request.tool_frame
-        goal.grasp_candidates = request.grasp_candidates
+        goal.grasp_candidates = list(candidates)
         goal.approach_axis = request.approach_axis
         goal.approach_offset_m = request.approach_offset_m
         goal.approach_in_tool_frame = request.approach_in_tool_frame
@@ -982,7 +1050,8 @@ class GraspTaskCoordinatorNode(Node):
                 0.15,
                 False,
             )
-            grasp = self._grasp_plan(request, goal_handle)
+            candidates = self._resolve_grasp_candidates(request)
+            grasp = self._grasp_plan(request, goal_handle, candidates)
             selected_index = int(grasp.selected_candidate_index)
             selected_pose = grasp.selected_grasp_pose
 
