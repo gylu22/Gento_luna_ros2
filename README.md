@@ -10,29 +10,23 @@
 ### 1. 单臂抓取与放置（Single-Arm Pick & Place）
 单臂自动多候选抓取位姿生成 → 自由空间避障接近 → 笛卡尔插入夹紧与负载挂载 → 抬升搬运 → 桌面放置与退离 → 返回待机姿态。
 
-<video src="assets/videos/single_arm_pickup_place.mp4" controls width="760">
-  当前浏览器不支持 video 标签，请直接查看 <a href="assets/videos/single_arm_pickup_place.mp4">single_arm_pickup_place.mp4</a>。
-</video>
+<img src="assets/images/single_arm_pickup_place.webp" alt="Single-Arm Pick & Place" width="600">
 
-> 视频文件：[assets/videos/single_arm_pickup_place.mp4](assets/videos/single_arm_pickup_place.mp4)
+> 视频：[single_arm_pickup_place.mp4](assets/videos/single_arm_pickup_place.mp4)
 
 ### 2. 多物体顺序单臂抓取与放置（Sequential Multi-Object Pick & Place）
 依次从箱体内连续抓取多个方块并放置到侧方桌面不同工位，全部完成后统一回到待机姿态。
 
-<video src="assets/videos/seq_single_arm_pickup_place_v2.mp4" controls width="760">
-  当前浏览器不支持 video 标签，请直接查看 <a href="assets/videos/seq_single_arm_pickup_place_v2.mp4">seq_single_arm_pickup_place_v2.mp4</a>。
-</video>
+<img src="assets/images/seq_single_arm_pickup_place_v2.webp" alt="Single-Arm Pick & Place" width="600">
 
-> 视频文件：[assets/videos/seq_single_arm_pickup_place_v2.mp4](assets/videos/seq_single_arm_pickup_place_v2.mp4)
+> 视频：[seq_single_arm_pickup_place_v2.mp4](assets/videos/seq_single_arm_pickup_place_v2.mp4)
 
 ### 3. 双臂协同抓取与放置（Dual-Arm Pick & Place v1）
 双臂同步接近预抓取位姿 → 单臂依次完成插入、夹紧与离底抬升（消除底面支撑干扰）→ 双臂同步搬运放置（不可达时自动降级为交替放置并保持滑脱监控）。
 
-<video src="assets/videos/dual_arm_pickup_place_v1.mp4" controls width="760">
-  当前浏览器不支持 video 标签，请直接查看 <a href="assets/videos/dual_arm_pickup_place_v1.mp4">dual_arm_pickup_place_v1.mp4</a>。
-</video>
+<img src="assets/images/dual_arm_pickup_place_v1.webp" alt="Single-Arm Pick & Place" width="600">
 
-> 视频文件：[assets/videos/dual_arm_pickup_place_v1.mp4](assets/videos/dual_arm_pickup_place_v1.mp4)
+> 视频：[dual_arm_pickup_place_v1.mp4](assets/videos/dual_arm_pickup_place_v1.mp4)
 
 ---
 
@@ -116,6 +110,19 @@ pytest src/simulation/gento_luna_mujoco_sim/test \
        --ignore=src/planning/gento_luna_manipulation/test/test_pep257.py \
        --ignore=src/planning/gento_luna_manipulation/test/test_copyright.py -v
 ```
+
+---
+
+## 后续规划：WBC 控制层（TODO）
+
+当前 MuJoCo 驱动采用 `PD + Pinocchio 非线性项前馈 + 事后力矩截断`。针对真机**驻车作业（轮子移动与身体作业分离）**和 **MIT 力位混合接口 `(q_des, dq_des, kp, kd, tau_ff)`** 的前提，后续计划在 `src/control/` 中引入**固定基座 22 维加速度级逆动力学 QP-WBC**（以关节加速度 $\ddot{q} \in \mathbb{R}^{22}$ 为决策变量），用统一优化替代开环插值与事后截断：
+
+- [ ] **构建 22-DOF 加速度级 QP-WBC 核心求解器**：基于固定基座 Pinocchio 计算 $M(q)$ 与 $h(q,\dot{q}) = C(q,\dot{q})\dot{q} + g(q)$，接入 CuRobo 轨迹参考 $(q_{\text{ref}}, \dot{q}_{\text{ref}}, \ddot{q}_{\text{ref}})$（及可选末端任务空间跟踪），在线求解最优关节加速度 $\ddot{q}^*$。
+- [ ] **将力矩安全限幅与关节限位纳入 QP 硬约束**：以线性约束 $\tau_{\min} + \tau_{\text{margin}} \le M(q)\ddot{q} + h(q,\dot{q}) \le \tau_{\max} - \tau_{\text{margin}}$ 及二阶关节位置/速度/加速度边界取代事后单轴硬截断，在力矩逼近上限时多关节协同降速、保持末端方向不失真。
+- [ ] **加入局部轨迹平滑与抑晃正则项**：在 QP 目标函数中引入 Jerk 平滑项 $\|\ddot{q} - \ddot{q}_{\text{prev}}\|^2$ 与躯干/腿部加速度惩罚项 $\|\ddot{q}_{\text{Leg}}\|^2$，减小大质量躯干加减速对浮动底盘的惯性冲击。
+- [ ] **引入实时 2D CoM 雅可比约束**：利用 Pinocchio 整机 CoM 雅可比在控制周期内构建支撑矩形线性约束，与规划层 CoM 约束及 MuJoCo 倾覆监控形成双层安全防线。
+- [ ] **对接 MIT 力位混合下发与防风卷积分**：由 $\ddot{q}^*$ 计算前馈力矩 $\tau_{\text{ff}} = M(q)\ddot{q}^* + h(q,\dot{q})$，并按控制周期 $\Delta t$ 积分出 $(q_{\text{cmd}}, \dot{q}_{\text{cmd}})$（对 $q_{\text{cmd}} - q_{\text{meas}}$ 做安全钳位防积分饱和），统一适配 MuJoCo 仿真与真机接口。
+- [ ] **（远期扩展）浮动基座动力学 WBC**：面向边移动边抓取、重负载或柔顺接触力控场景，平滑扩展为包含四轮接触力与摩擦锥约束的 `JointModelFreeFlyer` 动力学 WBC。
 
 ---
 
