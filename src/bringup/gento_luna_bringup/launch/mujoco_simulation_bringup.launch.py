@@ -5,7 +5,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -24,6 +24,7 @@ def generate_launch_description() -> LaunchDescription:
     executor_share = Path(
         get_package_share_directory("gento_luna_trajectory_executor")
     )
+    wbc_share = Path(get_package_share_directory("gento_luna_wbc"))
     manipulation_share = Path(
         get_package_share_directory("gento_luna_manipulation")
     )
@@ -47,6 +48,8 @@ def generate_launch_description() -> LaunchDescription:
     mujoco_params_file = LaunchConfiguration("mujoco_params_file")
     planner_params_file = LaunchConfiguration("planner_params_file")
     executor_params_file = LaunchConfiguration("executor_params_file")
+    use_wbc = LaunchConfiguration("use_wbc")
+    wbc_params_file = LaunchConfiguration("wbc_params_file")
     joint_states_topic = LaunchConfiguration("joint_states_topic")
     joint_commands_topic = LaunchConfiguration("joint_commands_topic")
     planning_action = LaunchConfiguration("planning_action")
@@ -110,9 +113,25 @@ def generate_launch_description() -> LaunchDescription:
         PythonLaunchDescriptionSource(
             str(executor_share / "launch" / "trajectory_executor.launch.py")
         ),
+        condition=UnlessCondition(use_wbc),
         launch_arguments={
             "namespace": namespace,
             "params_file": executor_params_file,
+            "joint_states_topic": joint_states_topic,
+            "joint_commands_topic": joint_commands_topic,
+            "tipping_topic": tipping_topic,
+            "action_name": trajectory_action,
+            "use_sim_time": use_sim_time,
+        }.items(),
+    )
+    wbc_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            str(wbc_share / "launch" / "wbc_controller.launch.py")
+        ),
+        condition=IfCondition(use_wbc),
+        launch_arguments={
+            "namespace": namespace,
+            "params_file": wbc_params_file,
             "joint_states_topic": joint_states_topic,
             "joint_commands_topic": joint_commands_topic,
             "tipping_topic": tipping_topic,
@@ -180,6 +199,16 @@ def generate_launch_description() -> LaunchDescription:
                 "use_rviz",
                 default_value="false",
                 description="Start RViz with the description configuration.",
+            ),
+            DeclareLaunchArgument(
+                "use_wbc",
+                default_value="false",
+                description="Use acceleration-level QP-WBC instead of open-loop trajectory executor.",
+            ),
+            DeclareLaunchArgument(
+                "wbc_params_file",
+                default_value=str(wbc_share / "config" / "wbc_params.yaml"),
+                description="Parameter YAML file for wbc_controller_node.",
             ),
             DeclareLaunchArgument("model_path", default_value=str(default_model)),
             DeclareLaunchArgument("world_config", default_value=str(default_world)),
@@ -249,6 +278,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             planner_launch,
             executor_launch,
+            wbc_launch,
             manipulation_launch,
             Node(
                 package="rviz2",

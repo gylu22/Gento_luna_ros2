@@ -1,0 +1,32 @@
+/**:
+  ros__parameters:
+    control_rate_hz: 500.0
+    feedback_rate_hz: 100.0
+    acc_filter_alpha: 0.25
+    joint_state_timeout_sec: 0.5
+    start_position_tolerance_rad: 0.05
+    default_path_tolerance_rad: 0.15
+    default_goal_tolerance_rad: 0.03
+    default_goal_time_tolerance_sec: 1.5
+    simulation_clock_stall_timeout_sec: 5.0
+    command_latch_duration_sec: 0.10
+    abort_on_tipping: true
+    publish_feedforward_effort: true
+    use_direct_reference_command: true
+    track_kp: 0.0
+    track_kd: 0.0
+    weight_track: 1000.0
+    weight_jerk: 0.5
+    weight_body: 0.0
+    weight_head: 0.0
+    max_joint_acc_radps2: 12.0
+    position_horizon_sec: 0.15
+    torque_margin_ratio: 0.15
+    torque_slack_weight: 50000.0
+    enable_com_constraint: false
+    com_support_bounds_m: [-0.23, 0.23, -0.205, 0.205]
+    com_margin_m: 0.0
+    com_horizon_sec: 0.10
+    com_slack_weight: 20000.0
+    integrator_max_pos_error_rad: 0.05
+    integrator_max_vel_error_radps: 0.50

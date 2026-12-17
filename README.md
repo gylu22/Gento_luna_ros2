@@ -46,7 +46,8 @@ src/
 │   ├── gento_luna_curobo/                # CuRobo v2 Fast 全身/笛卡尔/抓取规划服务端（含 CoM 支撑约束）
 │   └── gento_luna_manipulation/          # 单臂/顺序/双臂抓取放置任务状态机与客户端
 ├── control/
-│   └── gento_luna_trajectory_executor/   # FollowJointTrajectory 插值执行器与失稳中止联锁
+│   ├── gento_luna_trajectory_executor/   # 开环 FollowJointTrajectory 插值执行器与失稳中止联锁
+│   └── gento_luna_wbc/                   # 500 Hz 固定基座 22-DOF 加速度级 QP-WBC（OSQP）与 MIT 前馈下发
 └── bringup/
     └── gento_luna_bringup/               # 系统级 Launch 启动组合
 ```
@@ -69,7 +70,7 @@ src/
 
 ### 1. 环境依赖
 - **ROS 2**：Humble (`/opt/ros/humble`)
-- **Python / Conda 环境**：`pt210`（包含 PyTorch、CuRobo v2 Fast、MuJoCo、Pinocchio、Warp）
+- **Python / Conda 环境**：`pt210`（包含 PyTorch、CuRobo v2 Fast、MuJoCo、Pinocchio、OSQP、Warp）
 
 ### 2. 编译工作空间
 ```bash
@@ -86,7 +87,8 @@ source install/setup.bash
 
 ros2 launch gento_luna_bringup mujoco_simulation_bringup.launch.py \
   enable_viewer:=true \
-  enable_com_support:=true
+  enable_com_support:=true \
+  use_wbc:=false   # 设为 true 切换至 500 Hz 加速度级 QP-WBC 对比测试
 ```
 
 ### 4. 运行抓取任务
@@ -104,6 +106,7 @@ source install/setup.bash
 
 pytest src/simulation/gento_luna_mujoco_sim/test \
        src/control/gento_luna_trajectory_executor/test \
+       src/control/gento_luna_wbc/test \
        src/planning/gento_luna_curobo/test \
        src/planning/gento_luna_manipulation/test \
        --ignore=src/planning/gento_luna_manipulation/test/test_flake8.py \
@@ -113,22 +116,32 @@ pytest src/simulation/gento_luna_mujoco_sim/test \
 
 ---
 
-## 后续规划：WBC 控制层（TODO）
+## WBC 控制层实现与演进考量
 
-当前 MuJoCo 驱动采用 `PD + Pinocchio 非线性项前馈 + 事后力矩截断`。针对真机**驻车作业（轮子移动与身体作业分离）**和 **MIT 力位混合接口 `(q_des, dq_des, kp, kd, tau_ff)`** 的前提，后续计划在 `src/control/` 中引入**固定基座 22 维加速度级逆动力学 QP-WBC**（以关节加速度 $\ddot{q} \in \mathbb{R}^{22}$ 为决策变量），用统一优化替代开环插值与事后截断：
+### 1. 当前实现（`gento_luna_wbc`）
+在不考虑同时移动底盘的情况下，躯干在底盘不动的情况可以考虑只做 Fixed Base的动力学分析，mujoco 设置机器人为浮动底座，只做倾覆检测。
+- **求解形式**：固定基座 22-DOF 单级加权严格凸加速度级逆动力学 QP（决策变量 $\ddot{q} \in \mathbb{R}^{22}$），基于 `Pinocchio 4.0` 计算 $M(q)$、$h(q,\dot{q})$ 与含 `base_Link` 质量的整机 CoM，通过 **OSQP 固定稀疏模板原地更新 + Warm-Start** 求解（实测单步耗时 **`~0.20 ms`**）。
+- **闭环与接口**：WBC 以 **500 Hz** 运行（绝对时钟节拍 + 参考加速度低通滤波），仿真关节状态以 **100 Hz** 发布；采用忠实跟踪模式直接下发 $(q_{\text{ref}}, \dot{q}_{\text{ref}})$ 与满足力矩硬约束（$\pm 0.85\tau_{\max}$）的前馈力矩 $\tau_{\text{ff}} = M(q)\ddot{q}^* + h(q,\dot{q})$。`mujoco_sim_node` 收到非空 `effort` 时自动接管前馈、关闭内部非线性重复补偿；Bringup 通过 `use_wbc:=true/false` 一键 A/B 切换。
 
-- [ ] **构建 22-DOF 加速度级 QP-WBC 核心求解器**：基于固定基座 Pinocchio 计算 $M(q)$ 与 $h(q,\dot{q}) = C(q,\dot{q})\dot{q} + g(q)$，接入 CuRobo 轨迹参考 $(q_{\text{ref}}, \dot{q}_{\text{ref}}, \ddot{q}_{\text{ref}})$（及可选末端任务空间跟踪），在线求解最优关节加速度 $\ddot{q}^*$。
-- [ ] **将力矩安全限幅与关节限位纳入 QP 硬约束**：以线性约束 $\tau_{\min} + \tau_{\text{margin}} \le M(q)\ddot{q} + h(q,\dot{q}) \le \tau_{\max} - \tau_{\text{margin}}$ 及二阶关节位置/速度/加速度边界取代事后单轴硬截断，在力矩逼近上限时多关节协同降速、保持末端方向不失真。
-- [ ] **加入局部轨迹平滑与抑晃正则项**：在 QP 目标函数中引入 Jerk 平滑项 $\|\ddot{q} - \ddot{q}_{\text{prev}}\|^2$ 与躯干/腿部加速度惩罚项 $\|\ddot{q}_{\text{Leg}}\|^2$，减小大质量躯干加减速对浮动底盘的惯性冲击。
-- [ ] **引入实时 2D CoM 雅可比约束**：利用 Pinocchio 整机 CoM 雅可比在控制周期内构建支撑矩形线性约束，与规划层 CoM 约束及 MuJoCo 倾覆监控形成双层安全防线。
-- [ ] **对接 MIT 力位混合下发与防风卷积分**：由 $\ddot{q}^*$ 计算前馈力矩 $\tau_{\text{ff}} = M(q)\ddot{q}^* + h(q,\dot{q})$，并按控制周期 $\Delta t$ 积分出 $(q_{\text{cmd}}, \dot{q}_{\text{cmd}})$（对 $q_{\text{cmd}} - q_{\text{meas}}$ 做安全钳位防积分饱和），统一适配 MuJoCo 仿真与真机接口。
-- [ ] **（远期扩展）浮动基座动力学 WBC**：面向边移动边抓取、重负载或柔顺接触力控场景，平滑扩展为包含四轮接触力与摩擦锥约束的 `JointModelFreeFlyer` 动力学 WBC。
+### 2. 加速度级 QP-WBC 暴露的局限
+- **改轨与避障冲突**：WBC 不感知环境障碍物，若在 QP 中叠加躯干抑晃权重或强 CoM 约束去改写位置指令，易使路径偏离 CuRobo 预留的 `2.5 cm` 避障间隙，导致擦碰箱壁。
+- **跨话题延迟与串联双环**：在 ROS 2 跨节点 100 Hz 状态反馈下，若采用外环虚拟 PD + 二次积分下发 $q_{\text{cmd}}$，易因通信延迟与拍频产生过冲或顿挫。
+- **低速驻车场景收益有限**：当前慢速抓取下力矩远未饱和、QP 约束很少激活，且底层高刚度 PD 掩盖了惯性前馈收益；同时底层高频 $\tau_{\text{pd}}$ 未直接并入 QP 总力矩，仅靠 15% 余量隔离。
+
+### 3. WBC 演进路线（TODO）
+- [ ] **CuRobo v2 统一 ESDF 建图（`src/perception/gento_luna_esdf_mapper`）**：基于 CuRobo `Mapper`（块稀疏 TSDF + 单 CUDA Graph PBA-ESDF）与 `RobotSegmenter` 融合静态 `world_scene.yml` 和深度相机观测，通过 POSIX 共享内存双缓冲以 `15–30 Hz` 异步输出局部 ESDF（零拷贝供规划与控制共享）。
+- [ ] **任务空间优化 + 动态避障 CBF（扩展 `gento_luna_wbc`）**：复用 `gento_luna.yml` 碰撞球在本地 ESDF 做 CPU 向量化三线性插值，在 OSQP 固定模板中引入 **6D 末端位姿跟踪 + 零空间姿态/躯干抑晃优化 + Top-$K$ 环境与自碰撞二阶 CBF**（配松弛变量及抓取/退离期目标屏蔽），解决改轨与避障冲突。
+- [ ] **局部死锁 → 全局重规划闭环**：当动态障碍挡死通道触发 CBF 持续停滞时，WBC 上报 `REPLAN_REQUIRED`，由 `curobo_planner_node` 基于同一张最新 ESDF 快速全局重规划绕行（或结合沿路径时间缩放降速保安全）。
+- [ ] **（远期）完整浮动基座动力学 QP-WBC**：面向**边移动底盘边抓取**、**重负载/高动态抗倾覆**或**末端柔顺力控装配**，将 Pinocchio 升级为 `JointModelFreeFlyer`，QP 决策变量扩展为 $(\ddot{q}, \tau, f_{c,1..4})$ 并纳入四轮摩擦锥与单轮最小正压力约束；同步下沉至 **500 Hz–1 kHz 同进程硬实时闭环**（低刚度 MIT PD 或纯力矩 $k_p=k_d=0$），补齐惯量/摩擦辨识与浮动基座状态估计。
 
 ---
 
 ## 技术文档
 
+- [基于 CuRobo v2 ESDF 与二阶 CBF 的动态避障 WBC 设计方案](doc/esdf_cbf_dynamic_wbc_design.md)
+- [加速度级 QP-WBC 控制层设计方案](doc/acceleration_level_qp_wbc_design.md)
 - [顺序抓取与放置全流程指南（含 CoM 约束与候选生成规则）](doc/sequential_pick_and_place_guide.md)
 - [IK 与 TrajOpt 近邻种子机制详解](doc/ik_trajopt_seeding_for_natural_motion.md)
 - [抓取轨迹自然性问题分析](doc/grasp_trajectory_naturalness_analysis.md)
 - [Conda + ROS 2 Humble 环境配置说明](doc/conda_ros2_humble_python_environment.md)
+

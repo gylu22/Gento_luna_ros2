@@ -170,6 +170,7 @@ class MujocoSimNode(Node):
             if binding.name not in self._gripper_joints
             and binding.name not in self._wheel_joints
         }
+        self._external_effort_targets: dict[int, float] = {}
         self._dynamics: PinocchioDynamics | None = None
         self._ff_actuators: tuple[tuple[int, float, int], ...] = ()
         if bool(self.get_parameter("enable_dynamics_feedforward").value):
@@ -333,6 +334,8 @@ class MujocoSimNode(Node):
         return viewer.launch_passive(self._model, self._data)
 
     def _hold_current_positions(self) -> None:
+        if hasattr(self, "_external_effort_targets"):
+            self._external_effort_targets.clear()
         for binding in getattr(self, "_actuated", ()):
             self._data.ctrl[binding.actuator_id] = self._data.qpos[
                 binding.qpos_address
@@ -343,14 +346,28 @@ class MujocoSimNode(Node):
         self._apply_dynamics_feedforward()
 
     def _apply_dynamics_feedforward(self) -> None:
-        """Add Pinocchio nonlinear effects (Coriolis + centrifugal + gravity) to actuator bias."""
+        """Apply external WBC effort feedforward (when provided) or Pinocchio nonlinear effects."""
+        external = getattr(self, "_external_effort_targets", {})
         dynamics = getattr(self, "_dynamics", None)
-        if dynamics is None:
+        if not external and dynamics is None:
             return
-        nle = dynamics.nonlinear_effects(self._data.qpos, self._data.qvel)
+        need_internal_nle = dynamics is not None and any(
+            actuator_id not in external for actuator_id, _, _ in self._ff_actuators
+        )
+        nle = (
+            dynamics.nonlinear_effects(self._data.qpos, self._data.qvel)
+            if need_internal_nle
+            else None
+        )
         for actuator_id, kv, pin_v_idx in self._ff_actuators:
+            if actuator_id in external:
+                ff_torque = external[actuator_id]
+            elif nle is not None:
+                ff_torque = float(nle[pin_v_idx])
+            else:
+                ff_torque = 0.0
             self._model.actuator_biasprm[actuator_id, 0] = (
-                kv * self._velocity_targets[actuator_id] + float(nle[pin_v_idx])
+                kv * self._velocity_targets[actuator_id] + ff_torque
             )
 
     def _command_callback(self, message: JointState) -> None:
@@ -360,6 +377,13 @@ class MujocoSimNode(Node):
         has_velocity = len(message.velocity) > 0
         if has_velocity and len(message.velocity) != len(message.name):
             self.get_logger().error("rejected joint command: name/velocity length mismatch")
+            return
+        has_effort = len(message.effort) > 0
+        if has_effort and len(message.effort) != len(message.name):
+            self.get_logger().error("rejected joint command: name/effort length mismatch")
+            return
+        if has_effort and not all(math.isfinite(float(v)) for v in message.effort):
+            self.get_logger().error("rejected joint command: non-finite effort")
             return
         if has_velocity:
             commands = [
@@ -402,6 +426,16 @@ class MujocoSimNode(Node):
             binding = self._bindings_by_name.get(name)
             if binding is not None and binding.actuator_id in self._velocity_targets:
                 self._velocity_targets[binding.actuator_id] = float(raw_vel)
+        if has_effort:
+            self._external_effort_targets.clear()
+            for name, raw_eff in zip(message.name, message.effort):
+                if name in self._gripper_joints or name in self._wheel_joints:
+                    continue
+                binding = self._bindings_by_name.get(name)
+                if binding is not None and binding.actuator_id in self._velocity_targets:
+                    self._external_effort_targets[binding.actuator_id] = float(raw_eff)
+        else:
+            self._external_effort_targets.clear()
         self._apply_dynamics_feedforward()
         self._last_command_time = time.monotonic()
         self._command_timed_out = False
